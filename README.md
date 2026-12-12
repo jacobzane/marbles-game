@@ -25,6 +25,16 @@ Then open http://localhost:3000. On a host such as Render, set `GAME_PASSWORD` i
 
 Players enter the password once; their browser remembers it and sends it whenever it reconnects. Changing the password asks everyone for the new one.
 
+## Inviting friends
+
+The host taps **Start a new game**, then **📨 Invite friends** and sends the link by text. Friends open it, type their name and are seated. The link includes the password, so they never have to type it. Only send it to people you'd give the password to.
+
+Players can tap an empty seat in the waiting room to change teams before the game starts. If someone's phone locks or they reload, they go back to their seat on their own.
+
+Sound effects can be turned off with the 🔊 button. On iPhones, sounds also stay off while the side silent switch is on.
+
+Add `?debug` to the address to show the debug panel.
+
 ## Voice chat
 
 Players at a table can tap **🎧 Voice** to talk to each other. Audio goes directly between the players' browsers (WebRTC); the game server only passes connection details along, so voice adds almost no load to it.
