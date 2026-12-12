@@ -28,6 +28,9 @@ const socket = io({
     auth: (cb) => cb({ password: localStorage.getItem(PASSWORD_KEY) || '' })
 });
 
+// The debug panel is only shown when the address ends in ?debug
+if (new URLSearchParams(location.search).has('debug')) document.body.classList.add('debug-on');
+
 // Keepalive ping every 5 minutes to prevent Render free tier from spinning down
 setInterval(() => { fetch('/health').catch(() => {}); }, 5 * 60 * 1000);
 
@@ -267,9 +270,12 @@ socket.on('joinSuccess', (data) => {
     if (gameState.gameStarted) {
         // Reconnecting to an active game
         turnGlowPlayerIndex = gameState.currentPlayerIndex;
+        lastAnnouncedMove = latestMoveStamp();
+        lastMoveText = gameState.movesLog && gameState.movesLog[0] ? describeMove(gameState.movesLog[0]) : '';
         showScreen('gameScreen');
         renderGame();
         updateTurnGlow();
+        onTurnShown();
     } else if (Object.keys(gameState.players).length === 4) {
         // All 4 players, show lobby
         showScreen('lobbyScreen');
@@ -339,9 +345,13 @@ socket.on('gameStarted', (state) => {
     selectedStartingPlayer = null;
     turnGlowPlayerIndex = state.currentPlayerIndex; // Initialize turn glow immediately on game start
     sfx('deal');
+    noMovesThisTurn = false;
+    lastAnnouncedTurn = null;
+    lastAnnouncedMove = 0;
     showScreen('gameScreen');
     renderGame();
     updateTurnGlow(); // Update the bottom screen glow
+    setTimeout(onTurnShown, 600);
 });
 
 socket.on('gameStateUpdate', (state) => {
@@ -394,7 +404,11 @@ socket.on('gameStateUpdate', (state) => {
         turnGlowPlayerIndex = gameState.currentPlayerIndex;
         renderBoard(); // Re-render board with updated turn glow
         updateTurnGlow();
+        onTurnShown();
     }, 1500);
+
+    announceMove();
+    if (previousPlayer !== currentPlayer) noMovesThisTurn = false;
 
     if (changes.length > 0 && !isAnimating) {
         // Hide marbles that are moving (they'll be animated)
@@ -442,7 +456,7 @@ socket.on('partialMoveSuccess', (data) => {
     
     const direction = cardType === 7 ? 'forward' : 'BACKWARD';
     document.getElementById('cardInstruction').textContent = 
-        `${cardType}: Now click a DIFFERENT marble to move ${remainingSpaces} spaces ${direction}`;
+        `${cardType}: Now tap a DIFFERENT marble to move it ${remainingSpaces} ${direction}`;
     
     renderGame();
 });
@@ -2760,7 +2774,8 @@ function renderBoard() {
                 filter: nameFilter,
                 transform: textRotation !== 0 ? `rotate(${textRotation}, ${labelX}, ${labelY})` : ''
             });
-            nameLabel.textContent = gameState.players[pos].name + (playerFinished ? ' ✓' : '');
+            nameLabel.textContent = seatLabelText(pos, playerFinished);
+            if (gameState.players[pos].disconnected) nameLabel.setAttribute('opacity', '0.5');
             svg.appendChild(nameLabel);
         }
     });
@@ -3057,7 +3072,8 @@ function renderBoardWithHiddenMarbles(hiddenMarbles) {
                 filter: nameFilter,
                 transform: textRotation !== 0 ? `rotate(${textRotation}, ${labelX}, ${labelY})` : ''
             });
-            nameLabel.textContent = gameState.players[pos].name + (playerFinished ? ' ✓' : '');
+            nameLabel.textContent = seatLabelText(pos, playerFinished);
+            if (gameState.players[pos].disconnected) nameLabel.setAttribute('opacity', '0.5');
             svg.appendChild(nameLabel);
         }
     });
@@ -3128,9 +3144,11 @@ function renderHand() {
         cardEl.dataset.index = index;
         
         const isRed = card.suit === 'hearts' || card.suit === 'diamonds' || card.suit === 'red';
+        const hint = getCardHint(card);
         cardEl.innerHTML = `
             <div class="card-value ${isRed ? 'red' : 'black'}">${card.value}</div>
             <div class="card-suit ${isRed ? 'red' : 'black'}">${getSuitSymbol(card.suit)}</div>
+            ${hint ? `<div class="card-hint">${hint}</div>` : ''}
         `;
         
         cardEl.addEventListener('click', () => onCardClick(index));
@@ -3139,6 +3157,8 @@ function renderHand() {
     
     const isMyTurn = gameState.playerOrder[gameState.currentPlayerIndex] === myPosition;
     discardBtn.disabled = selectedCard === null || !isMyTurn;
+    playerHand.classList.toggle('not-my-turn', !isMyTurn);
+    updateStatusLine();
 }
 
 function renderGameInfo() {
@@ -3198,13 +3218,19 @@ function onCardClick(cardIndex) {
     console.log(`[CLIENT onCardClick] myPosition: ${myPosition}, currentPlayer: ${currentPlayer}, index: ${gameState.currentPlayerIndex}, isMyTurn: ${isMyTurn}`);
 
     if (!isMyTurn) {
-        console.log(`[CLIENT onCardClick] REJECTED - Not my turn. I am ${myPosition}, but current is ${currentPlayer}`);
-        showToast("It's not your turn!");
+        const name = gameState.players[currentPlayer] ? gameState.players[currentPlayer].name : 'someone else';
+        showToast(`It's ${name}'s turn. Yours is coming!`);
         return;
     }
 
     if (splitMoveState && splitMoveState.awaitingSecondMarble) {
-        showToast("Complete your current move first!");
+        showToast('Finish your move first: tap your second marble');
+        return;
+    }
+
+    // Tapping the chosen card again puts it back
+    if (selectedCard === cardIndex) {
+        cancelSelection();
         return;
     }
     
@@ -3220,27 +3246,30 @@ function onCardClick(cardIndex) {
     const instructionEl = document.getElementById('cardInstruction');
 
     const canMoveTeammate = isPlayerFinished(myPosition);
-    const extra = canMoveTeammate ? " (can move teammate's marbles)" : "";
+    const extra = canMoveTeammate ? " (you can move your partner's marbles too)" : "";
 
     if (cardValue === 'face') {
-        instructionEl.textContent = `${card.value}: Click a marble in START to enter, or on TRACK to move 10 spaces${extra}`;
+        instructionEl.textContent = `${card.value}: Tap a glowing marble. One in start comes onto the board, or one on the track moves 10${extra}`;
     } else if (cardValue === 1) {
-        instructionEl.textContent = `Ace: Click a marble in START to enter, or on TRACK to move 1 space${extra}`;
+        instructionEl.textContent = `Ace: Tap a glowing marble. One in start comes onto the board, or one on the track moves 1${extra}`;
     } else if (cardValue === 'joker') {
-        instructionEl.textContent = `Joker: Click YOUR marble first, then click ANY other marble to jump on it${extra}`;
+        instructionEl.textContent = `Joker: Tap one of your marbles, then tap another player's marble on the track to jump onto it${extra}`;
     } else if (cardValue === 7) {
-        instructionEl.textContent = `7: Click a marble to move forward (can split between 2 marbles, total 7)${extra}`;
+        instructionEl.textContent = `7: Tap a glowing marble to move it forward. You can split the 7 between two marbles${extra}`;
     } else if (cardValue === 8) {
-        instructionEl.textContent = `8: Click a marble to move it BACKWARDS 8 spaces${extra}`;
+        instructionEl.textContent = `8: Tap a glowing marble to move it BACKWARD 8${extra}`;
     } else if (cardValue === 9) {
         // Check if 9 card can be played
         if (!canPlay9Card()) {
-            instructionEl.textContent = `9: Cannot play - need at least 2 moveable marbles (1 must be on track). Discard to continue.`;
+            instructionEl.textContent = `9: Can't be played right now (needs two marbles that can move, one on the track). Pick another card.`;
         } else {
-            instructionEl.textContent = `9: Click first marble to move FORWARD (1-8), then a DIFFERENT marble moves BACKWARD${extra}`;
+            instructionEl.textContent = `9: Tap a marble to move FORWARD 1-8, then a different marble goes BACKWARD the rest${extra}`;
         }
     } else {
-        instructionEl.textContent = `${card.value}: Click a marble to move it ${cardValue} spaces forward${extra}`;
+        instructionEl.textContent = `${card.value}: Tap a glowing marble to move it ${cardValue} forward${extra}`;
+    }
+    if (noMovesThisTurn) {
+        instructionEl.textContent = `No moves possible. Tap "Throw away" to discard this ${card.value}.`;
     }
     
     renderBoard();
@@ -3306,7 +3335,7 @@ function onMarbleClick(marbleOwner, marbleId) {
             }
             selectedMarbles.push({ player: marbleOwner, marbleId });
             document.getElementById('cardInstruction').textContent =
-                `Joker: Now click the TARGET marble (any player) to jump on it`;
+                `Joker: Now tap the marble you want to jump onto`;
             return;
         } else {
             // Bug 2 Fix: Selecting target marble - can be ANY other player's marble
@@ -3352,7 +3381,7 @@ function onMarbleClick(marbleOwner, marbleId) {
                 if (homeChoice && homeChoice.canEnterHome && homeChoice.canPassHome) {
                     homeChoiceState = { ...homeChoice, marbleId, marbleOwner, action: 'move' };
                     document.getElementById('cardInstruction').textContent = 
-                        `Choose: Click HOME space to enter, or TRACK space to pass home`;
+                        `Your choice: tap the green HOME space to go in, or the green TRACK space to keep going`;
                     renderBoard();
                     return;
                 }
@@ -3371,7 +3400,7 @@ function onMarbleClick(marbleOwner, marbleId) {
         if (homeChoice && homeChoice.canEnterHome && homeChoice.canPassHome) {
             homeChoiceState = { ...homeChoice, marbleId, marbleOwner };
             document.getElementById('cardInstruction').textContent = 
-                `Choose: Click HOME space to enter, or TRACK space to pass home`;
+                `Your choice: tap the green HOME space to go in, or the green TRACK space to keep going`;
             renderBoard();
             return;
         }
@@ -3420,7 +3449,7 @@ function handle7CardMarbleClick(marbleOwner, marbleId) {
     };
 
     document.getElementById('cardInstruction').textContent =
-        `7: Click a highlighted space (1-7 ahead) to move there`;
+        `7: Tap a green space to move there (up to 7)`;
 
     renderBoard();
 }
@@ -3459,7 +3488,7 @@ function handle9CardMarbleClick(marbleOwner, marbleId) {
     };
 
     document.getElementById('cardInstruction').textContent =
-        `9: Click a highlighted space (1-8 ahead) to move forward`;
+        `9: Tap a green space to move forward (up to 8)`;
 
     renderBoard();
 }
@@ -3501,7 +3530,7 @@ function handleSplitSecondMarble(marbleOwner, marbleId) {
             splitMoveState.secondMarbleValidDests = destsAtDistance;
             
             document.getElementById('cardInstruction').textContent = 
-                `7: Click where to move second marble (${splitMoveState.remainingSpaces} spaces)`;
+                `7: Tap a green space for your second marble (${splitMoveState.remainingSpaces} spaces)`;
             renderBoard();
             return;
         }
@@ -3655,6 +3684,150 @@ function getCardValue(card) {
     if (card.value === 'A') return 1;
     if (card.value === 'J' || card.value === 'Q' || card.value === 'K') return 'face';
     return parseInt(card.value);
+}
+
+// ============ TURN CLARITY ============
+// Helps four people keep track: whose turn it is, what just happened, and what to do now.
+
+let noMovesThisTurn = false;    // the server says the current player has no legal play
+let lastAnnouncedTurn = null;   // so "Your turn!" fires once per turn
+let lastAnnouncedMove = 0;      // newest move-log entry already described
+let lastMoveText = '';
+const baseTitle = document.title;
+
+function latestMoveStamp() {
+    return gameState && gameState.movesLog && gameState.movesLog[0] ? gameState.movesLog[0].timestamp : 0;
+}
+
+function playerName(pos) {
+    return gameState && gameState.players[pos] ? gameState.players[pos].name : '';
+}
+
+function seatLabelText(pos, finished) {
+    let text = playerName(pos);
+    if (finished) text += ' ✓';
+    if (myPosition && pos !== myPosition && getTeammate(myPosition) === pos) text += ' · partner';
+    if (gameState.players[pos] && gameState.players[pos].disconnected) text += ' · away';
+    return text;
+}
+
+// Short reminder printed on cards that do something special
+function getCardHint(card) {
+    const value = getCardValue(card);
+    if (value === 'face') return 'Out or 10';
+    if (value === 1) return 'Out or 1';
+    if (value === 'joker') return 'Jump';
+    if (value === 7) return 'Split';
+    if (value === 8) return 'Back';
+    if (value === 9) return 'Split ±';
+    return '';
+}
+
+function describeMove(entry) {
+    let text = `${entry.player} ${entry.action === 'discarded' ? 'threw away' : 'played'} ${entry.card}`;
+    if (entry.landingEffects && entry.landingEffects.length > 0) {
+        text += ': ' + entry.landingEffects.map(e => `${e.targetName} ${e.result}`).join(', ');
+    }
+    return text;
+}
+
+// Called on every game update: remembers the newest move and calls out anything done to you
+function announceMove() {
+    const entry = gameState.movesLog && gameState.movesLog[0];
+    if (!entry || entry.timestamp === lastAnnouncedMove) return;
+    const isFirstLook = lastAnnouncedMove === 0 && gameState.movesLog.length > 1;
+    lastAnnouncedMove = entry.timestamp;
+    lastMoveText = describeMove(entry);
+    if (isFirstLook) return;
+    (entry.landingEffects || []).forEach(effect => {
+        if (effect.targetName !== myPlayerName || entry.player === myPlayerName) return;
+        if (effect.result === 'sent back to start') {
+            showNotification(`${entry.player} sent one of your marbles back to start!`, 'error', 3500);
+        } else {
+            showNotification(`${entry.player} bumped your marble ahead to your home entrance`, 'info', 3500);
+        }
+    });
+}
+
+// The turn shown on screen changed (runs after move animations finish)
+function onTurnShown() {
+    if (!gameState || !gameState.gameStarted) return;
+    const current = gameState.playerOrder[gameState.currentPlayerIndex];
+    const turnKey = `${gameState.currentPlayerIndex}:${latestMoveStamp()}`;
+    if (turnKey === lastAnnouncedTurn) return;
+    lastAnnouncedTurn = turnKey;
+    renderHand();
+    if (current !== myPosition) {
+        document.title = baseTitle;
+        return;
+    }
+    sfx('yourTurn');
+    if (navigator.vibrate) navigator.vibrate([70, 50, 70]);
+    showTurnBanner();
+    if (document.visibilityState === 'hidden') document.title = '▶ Your turn! · ' + baseTitle;
+    socket.emit('checkCanPlay');
+}
+
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') document.title = baseTitle;
+});
+
+function showTurnBanner() {
+    const old = document.querySelector('.turn-banner');
+    if (old) old.remove();
+    const banner = document.createElement('div');
+    banner.className = 'turn-banner';
+    banner.textContent = 'Your turn!';
+    document.getElementById('gameScreen').appendChild(banner);
+    setTimeout(() => banner.remove(), 1700);
+}
+
+socket.on('canPlayResult', ({ canPlay, turnIndex }) => {
+    if (!gameState || turnIndex !== gameState.currentPlayerIndex) return;
+    if (gameState.playerOrder[turnIndex] !== myPosition) return;
+    noMovesThisTurn = !canPlay;
+    if (noMovesThisTurn && selectedCard !== null) {
+        const card = gameState.players[myPosition].hand[selectedCard];
+        document.getElementById('cardInstruction').textContent = `No moves possible. Tap "Throw away" to discard this ${card.value}.`;
+    }
+    renderHand();
+});
+
+// Put the chosen card back and clear any half-chosen move
+function cancelSelection() {
+    selectedCard = null;
+    selectedMarbles = [];
+    splitMoveState = null;
+    homeChoiceState = null;
+    document.getElementById('cardInstruction').textContent = '';
+    renderHand();
+    renderBoard();
+}
+
+// The line above the cards: what just happened, and whose turn it is
+function updateStatusLine() {
+    const el = document.getElementById('cardInstruction');
+    if (!el || !gameState || !gameState.gameStarted) return;
+    const choosing = selectedCard !== null || splitMoveState || homeChoiceState;
+    discardBtn.classList.toggle('discard-ready', noMovesThisTurn && isMyTurnNow());
+    discardBtn.textContent = noMovesThisTurn && isMyTurnNow() ? '🗑 Throw away card' : 'Throw away card';
+    if (choosing) {
+        el.classList.remove('status-mode');
+        return;
+    }
+    const visualIndex = turnGlowPlayerIndex !== null ? turnGlowPlayerIndex : gameState.currentPlayerIndex;
+    const current = gameState.playerOrder[visualIndex];
+    let now;
+    if (current === myPosition) {
+        now = noMovesThisTurn
+            ? '<strong>No moves possible.</strong> Tap a card, then "Throw away".'
+            : '<strong>Your turn!</strong> Tap a card.';
+    } else {
+        const partner = getTeammate(myPosition) === current ? ' (your partner)' : '';
+        now = `Waiting for <span style="color:${getPlayerColor(current)}">${escapeHtml(playerName(current))}</span>${partner}…`;
+    }
+    el.classList.add('status-mode');
+    el.innerHTML = (lastMoveText ? `<div class="last-move">${escapeHtml(lastMoveText)}</div>` : '') + `<div>${now}</div>`;
 }
 
 // ============ TOUCH ASSIST ============

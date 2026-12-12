@@ -1992,3 +1992,93 @@ body:has(#gameScreen.active) {
 .animated-marble.knocked {
     filter: drop-shadow(0 0 8px rgba(255, 82, 82, 0.9));
 }
+
+/* ============ TURN CLARITY ============ */
+
+/* Debug panel only with ?debug in the address */
+.debug-panel {
+    display: none;
+}
+
+body.debug-on .debug-panel {
+    display: block;
+}
+
+/* "Your turn!" pop-up */
+.turn-banner {
+    position: fixed;
+    left: 50%;
+    top: 42%;
+    transform: translate(-50%, -50%);
+    z-index: 1500;
+    padding: 18px 34px;
+    border-radius: 18px;
+    background: linear-gradient(135deg, #43a047, #2e7d32);
+    color: #fff;
+    font-size: 2rem;
+    font-weight: 800;
+    white-space: nowrap;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+    pointer-events: none;
+    animation: turnBanner 1.7s ease forwards;
+}
+
+@keyframes turnBanner {
+    0% { opacity: 0; transform: translate(-50%, -50%) scale(0.6); }
+    15% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); }
+    25% { transform: translate(-50%, -50%) scale(1); }
+    80% { opacity: 1; }
+    100% { opacity: 0; transform: translate(-50%, -60%) scale(1); }
+}
+
+/* Status line above the cards when no card is chosen */
+.card-instruction-overlay.status-mode {
+    background: rgba(26, 26, 46, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.card-instruction-overlay .last-move {
+    color: #aab;
+    font-size: 0.8rem;
+    margin-bottom: 2px;
+}
+
+.card-instruction-overlay strong {
+    color: #7CFC9A;
+}
+
+/* Small reminder on special cards */
+.card-hint {
+    margin-top: 2px;
+    font-size: 0.6rem;
+    font-weight: bold;
+    color: #667;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+}
+
+/* Cards look resting when it isn't your turn */
+.hand.not-my-turn .card {
+    filter: saturate(0.6) brightness(0.85);
+}
+
+/* Discard becomes the obvious button when there is nothing else to do */
+.btn-discard.discard-ready:not(:disabled) {
+    animation: discardPulse 1.2s ease-in-out infinite;
+}
+
+.btn-discard.discard-ready:disabled {
+    opacity: 0.75;
+}
+
+@keyframes discardPulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(231, 76, 60, 0.7); }
+    50% { box-shadow: 0 0 0 8px rgba(231, 76, 60, 0); }
+}
+
+@media (max-width: 600px) {
+    .turn-banner {
+        font-size: 1.7rem;
+    }
+}
