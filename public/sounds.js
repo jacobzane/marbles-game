@@ -1,0 +1,165 @@
+// ============ SOUND EFFECTS ============
+// All sounds are made on the fly with the Web Audio API: no files to download.
+// Phones only allow audio after the first tap, so the engine wakes up on the first touch.
+// Note: on iPhones, the ring/silent switch mutes these sounds.
+(function () {
+    const MUTE_KEY = 'marblesSoundMuted';
+    let ctx = null;
+    let master = null;
+    let muted = localStorage.getItem(MUTE_KEY) === '1';
+    let lastStep = 0;
+
+    function ensureContext() {
+        if (!ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return null;
+            ctx = new AudioCtx();
+            master = ctx.createGain();
+            master.gain.value = 0.5;
+            master.connect(ctx.destination);
+        }
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+        return ctx;
+    }
+
+    ['pointerdown', 'touchend', 'keydown'].forEach(evt =>
+        document.addEventListener(evt, ensureContext, { capture: true, passive: true }));
+
+    // One tone with a quick attack and a smooth fade
+    function tone({ freq, freqEnd, type = 'sine', start = 0, duration = 0.15, volume = 0.3, attack = 0.005 }) {
+        const t = ctx.currentTime + start;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, t);
+        if (freqEnd) osc.frequency.exponentialRampToValueAtTime(freqEnd, t + duration);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(volume, t + attack);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+        osc.connect(gain).connect(master);
+        osc.start(t);
+        osc.stop(t + duration + 0.05);
+    }
+
+    // Filtered noise, for swishes and thumps
+    function noise({ start = 0, duration = 0.2, volume = 0.2, freq = 1200, freqEnd, q = 1 }) {
+        const t = ctx.currentTime + start;
+        const length = Math.ceil(ctx.sampleRate * duration);
+        const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.Q.value = q;
+        filter.frequency.setValueAtTime(freq, t);
+        if (freqEnd) filter.frequency.exponentialRampToValueAtTime(freqEnd, t + duration);
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(volume, t);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+        src.connect(filter).connect(gain).connect(master);
+        src.start(t);
+    }
+
+    const sounds = {
+        // Tapping a card
+        select: () => tone({ freq: 900, type: 'triangle', duration: 0.06, volume: 0.15 }),
+        // A marble hopping one space (pitch wobbles a little so runs don't sound robotic)
+        step: () => {
+            const now = performance.now();
+            if (now - lastStep < 40) return;
+            lastStep = now;
+            tone({ freq: 1500 + Math.random() * 300, type: 'sine', duration: 0.035, volume: 0.08 });
+        },
+        // A marble leaving start onto the track
+        enter: () => {
+            tone({ freq: 320, freqEnd: 760, type: 'sine', duration: 0.14, volume: 0.28 });
+            tone({ freq: 1200, type: 'triangle', start: 0.1, duration: 0.08, volume: 0.1 });
+        },
+        // An opponent's marble sent back to start
+        knock: () => {
+            tone({ freq: 520, freqEnd: 110, type: 'triangle', duration: 0.35, volume: 0.35 });
+            noise({ duration: 0.12, volume: 0.25, freq: 400, q: 0.8 });
+        },
+        // A teammate bumped to their home entrance
+        bump: () => {
+            noise({ duration: 0.3, volume: 0.15, freq: 500, freqEnd: 2500, q: 2 });
+            tone({ freq: 500, freqEnd: 900, type: 'sine', start: 0.05, duration: 0.2, volume: 0.15 });
+        },
+        // A marble reaching a home space
+        home: () => {
+            tone({ freq: 784, type: 'sine', duration: 0.5, volume: 0.22 });
+            tone({ freq: 1175, type: 'sine', start: 0.08, duration: 0.6, volume: 0.18 });
+        },
+        // A card thrown away
+        discard: () => noise({ duration: 0.25, volume: 0.18, freq: 3000, freqEnd: 600, q: 0.7 }),
+        // It's your turn
+        yourTurn: () => {
+            tone({ freq: 1047, type: 'sine', duration: 0.35, volume: 0.25 });
+            tone({ freq: 1319, type: 'sine', start: 0.13, duration: 0.5, volume: 0.25 });
+        },
+        // Something you tried isn't allowed
+        error: () => {
+            tone({ freq: 220, type: 'triangle', duration: 0.09, volume: 0.2 });
+            tone({ freq: 196, type: 'triangle', start: 0.11, duration: 0.12, volume: 0.2 });
+        },
+        // Someone joined the table
+        join: () => {
+            tone({ freq: 660, type: 'sine', duration: 0.12, volume: 0.2 });
+            tone({ freq: 990, type: 'sine', start: 0.09, duration: 0.18, volume: 0.2 });
+        },
+        // Cards being dealt at the start of a game
+        deal: () => {
+            for (let i = 0; i < 5; i++) noise({ start: i * 0.08, duration: 0.06, volume: 0.12, freq: 2500, q: 1.5 });
+        },
+        // Winners
+        win: () => {
+            [523, 659, 784, 1047].forEach((f, i) => tone({ freq: f, type: 'triangle', start: i * 0.13, duration: 0.3, volume: 0.25 }));
+            tone({ freq: 1047, type: 'sine', start: 0.55, duration: 1.0, volume: 0.25 });
+            tone({ freq: 1319, type: 'sine', start: 0.55, duration: 1.0, volume: 0.18 });
+            tone({ freq: 1568, type: 'sine', start: 0.55, duration: 1.0, volume: 0.15 });
+        },
+        // Losing team: a friendly "aww"
+        lose: () => {
+            tone({ freq: 392, freqEnd: 370, type: 'triangle', duration: 0.35, volume: 0.2 });
+            tone({ freq: 349, freqEnd: 262, type: 'triangle', start: 0.35, duration: 0.6, volume: 0.2 });
+        }
+    };
+
+    function play(name) {
+        if (muted || !sounds[name]) return;
+        if (!ensureContext() || ctx.state !== 'running') return;
+        try {
+            sounds[name]();
+        } catch (err) {
+            // A sound failing should never break the game
+        }
+    }
+
+    function setMuted(value) {
+        muted = value;
+        localStorage.setItem(MUTE_KEY, muted ? '1' : '0');
+        renderButton();
+    }
+
+    // Speaker button on the game screen
+    const button = document.createElement('button');
+    button.className = 'sound-toggle';
+    button.type = 'button';
+    function renderButton() {
+        button.textContent = muted ? '🔇' : '🔊';
+        button.title = muted ? 'Sounds are off. Tap to turn on' : 'Sounds are on. Tap to turn off';
+        button.setAttribute('aria-label', button.title);
+        button.classList.toggle('is-muted', muted);
+    }
+    button.addEventListener('click', () => {
+        setMuted(!muted);
+        if (!muted) play('select');
+    });
+    renderButton();
+    const gameScreen = document.getElementById('gameScreen');
+    if (gameScreen) gameScreen.appendChild(button);
+
+    window.Sound = { play, setMuted, isMuted: () => muted };
+})();

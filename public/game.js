@@ -308,6 +308,7 @@ socket.on('joinError', (message) => {
 });
 
 socket.on('lobbyReady', (state) => {
+    if (!document.getElementById('lobbyScreen').classList.contains('active')) sfx('join');
     gameState = state;
     selectedStartingPlayer = null;
     updateStartingPlayerDisplay(null);
@@ -316,7 +317,9 @@ socket.on('lobbyReady', (state) => {
 });
 
 socket.on('waitingRoomUpdate', (state) => {
+    const before = gameState ? Object.keys(gameState.players).length : 0;
     gameState = state;
+    if (Object.keys(state.players).length > before && before > 0) sfx('join');
     refreshPreGameScreen();
 });
 
@@ -335,6 +338,7 @@ socket.on('gameStarted', (state) => {
     selectedMarbles = [];
     selectedStartingPlayer = null;
     turnGlowPlayerIndex = state.currentPlayerIndex; // Initialize turn glow immediately on game start
+    sfx('deal');
     showScreen('gameScreen');
     renderGame();
     updateTurnGlow(); // Update the bottom screen glow
@@ -1927,39 +1931,77 @@ function createAnimatedMarble(color, startX, startY) {
     return marble;
 }
 
-// Animate marble along track path (position by position)
+// Small helper so sound calls never fail if sounds.js didn't load
+function sfx(name) {
+    if (window.Sound) window.Sound.play(name);
+}
+
+// An expanding ring where something happened, so all four players notice it
+function rippleAt(x, y, color, big = false) {
+    const svg = document.getElementById('gameBoard');
+    if (!svg) return;
+    const ring = createSVGElement('circle', {
+        cx: x, cy: y, r: 14,
+        fill: 'none',
+        stroke: color,
+        'stroke-width': big ? 5 : 4,
+        class: 'ripple',
+        'pointer-events': 'none'
+    });
+    svg.appendChild(ring);
+    const start = performance.now();
+    const duration = big ? 700 : 550;
+    const maxR = big ? 46 : 32;
+    function frame(now) {
+        const t = Math.min((now - start) / duration, 1);
+        ring.setAttribute('r', 14 + (maxR - 14) * (1 - Math.pow(1 - t, 3)));
+        ring.setAttribute('stroke-opacity', 1 - t);
+        if (t < 1) requestAnimationFrame(frame); else ring.remove();
+    }
+    requestAnimationFrame(frame);
+}
+
+// Animate marble along track path, hopping smoothly from space to space
 function animateAlongTrackPath(marble, trackPositions, callback) {
     if (!trackPositions || trackPositions.length < 2) {
         if (callback) callback();
         return;
     }
 
-    let stepIndex = 0;
-    const centerX = 400;
-    const centerY = 400;
-    const squareSize = 680;
     const rotationOffset = getRotationOffset();
+    const points = trackPositions.map(p => getSquarePosition(p, 400, 400, 680, rotationOffset));
+    let index = 0;
+    marble.setAttribute('cx', points[0].x);
+    marble.setAttribute('cy', points[0].y);
 
-    function animateStep() {
-        if (stepIndex >= trackPositions.length) {
+    function hop() {
+        if (index >= points.length - 1) {
+            marble.setAttribute('r', 12);
             if (callback) callback();
             return;
         }
+        const from = points[index];
+        const to = points[index + 1];
+        const start = performance.now();
+        sfx('step');
 
-        const pos = getSquarePosition(trackPositions[stepIndex], centerX, centerY, squareSize, rotationOffset);
-        marble.setAttribute('cx', pos.x);
-        marble.setAttribute('cy', pos.y);
-
-        stepIndex++;
-
-        if (stepIndex < trackPositions.length) {
-            setTimeout(animateStep, ANIMATION_STEP_DURATION);
-        } else {
-            if (callback) callback();
+        function frame(now) {
+            const t = Math.min((now - start) / ANIMATION_STEP_DURATION, 1);
+            const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+            marble.setAttribute('cx', from.x + (to.x - from.x) * eased);
+            marble.setAttribute('cy', from.y + (to.y - from.y) * eased);
+            marble.setAttribute('r', 12 + 3 * Math.sin(Math.PI * t)); // a little hop
+            if (t < 1) {
+                requestAnimationFrame(frame);
+            } else {
+                index++;
+                hop();
+            }
         }
+        requestAnimationFrame(frame);
     }
 
-    animateStep();
+    hop();
 }
 
 // Animate marble in direct line (for joker/landing effects)
@@ -2021,6 +2063,8 @@ function playDiscardAnimation(discardingPlayer) {
         startX = 870; startY = 400;
         endX = 790; endY = 400;
     }
+
+    sfx('discard');
 
     // Allow card to start outside the SVG viewBox
     svg.style.overflow = 'visible';
@@ -2265,6 +2309,7 @@ function playAnimations(changes, callback) {
 
                 const trackPath = getTrackPath(change.from.position, change.to.position, direction);
                 animateAlongTrackPath(marble, trackPath, () => {
+                    rippleAt(endPos.x, endPos.y, getPlayerColor(change.player));
                     marble.remove();
                     completed++;
                     checkComplete();
@@ -2282,6 +2327,8 @@ function playAnimations(changes, callback) {
                     // Now animate into home
                     const homeEntryVisual = getMarbleVisualPosition('track', homeEntry, change.player);
                     animateDirectLine(marble, homeEntryVisual, endPos, () => {
+                        sfx('home');
+                        rippleAt(endPos.x, endPos.y, '#FFD700', true);
                         marble.remove();
                         completed++;
                         checkComplete();
@@ -2307,6 +2354,11 @@ function playAnimations(changes, callback) {
             const marble = createAnimatedMarble(getPlayerColor(change.player), startPos.x, startPos.y);
             svg.appendChild(marble);
 
+            // Knocked back to start
+            sfx('knock');
+            rippleAt(startPos.x, startPos.y, '#ff5252', true);
+            marble.classList.add('knocked');
+
             animateDirectLine(marble, startPos, endPos, () => {
                 marble.remove();
                 completed++;
@@ -2329,7 +2381,12 @@ function playAnimations(changes, callback) {
             const marble = createAnimatedMarble(getPlayerColor(change.player), startPos.x, startPos.y);
             svg.appendChild(marble);
 
+            if (change.from.location === 'start') sfx('enter');
+            else if (change.to.location === 'home') sfx('home');
+            else sfx('bump'); // Joker jump or a teammate bumped to their home entrance
+
             animateDirectLine(marble, startPos, endPos, () => {
+                rippleAt(endPos.x, endPos.y, change.to.location === 'home' ? '#FFD700' : getPlayerColor(change.player));
                 marble.remove();
                 checkComplete();
             });
@@ -3157,6 +3214,7 @@ function onCardClick(cardIndex) {
     selectedCard = cardIndex;
     splitMoveState = null;
     homeChoiceState = null;
+    sfx('select');
     renderHand();
 
     const instructionEl = document.getElementById('cardInstruction');
@@ -3767,6 +3825,7 @@ window.addEventListener('load', () => {
 
 // Short warning toast (replaces blocking alert() popups, which are clumsy on phones)
 function showToast(message) {
+    sfx('error');
     showNotification(message, 'warning', 2500);
 }
 
