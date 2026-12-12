@@ -757,24 +757,17 @@ function canMoveAnyMarbleBackward(gameState, position, spaces) {
 
 // Check if player can make a valid joker move
 function canJokerMove(gameState, position) {
-  const controllableMarbles = getControllableMarbles(gameState, position);
-
-  // Need at least one marble to move
-  if (controllableMarbles.length === 0) return false;
-
-  // Check if there's any target marble on track (not our own)
-  for (let player of gameState.playerOrder) {
-    if (player === position) continue; // Skip own marbles for target
-
-    for (let marbleId in gameState.players[player].marbles) {
-      const marble = gameState.players[player].marbles[marbleId];
-      if (marble.location === 'track') {
-        // Found a potential target - check if we can land on it
-        const teammate = getTeammate(gameState, position);
-        if (player === teammate && !canLandOnTeammate(gameState, teammate)) {
-          continue; // Can't land on this teammate marble
-        }
-        return true;
+  // Mirrors placeJoker: the jumping marble must be on the track or in start, and it lands on
+  // another player's track marble (a teammate only if their home entry is clear)
+  for (let { owner, marbleId } of getControllableMarbles(gameState, position)) {
+    const source = gameState.players[owner].marbles[marbleId];
+    if (source.location !== 'track' && source.location !== 'start') continue;
+    const teammate = getTeammate(gameState, owner);
+    for (let player of gameState.playerOrder) {
+      if (player === owner) continue;
+      if (player === teammate && !canLandOnTeammate(gameState, teammate)) continue;
+      for (let targetId in gameState.players[player].marbles) {
+        if (gameState.players[player].marbles[targetId].location === 'track') return true;
       }
     }
   }

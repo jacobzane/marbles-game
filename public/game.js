@@ -562,6 +562,8 @@ function startConfetti(colors, count) {
 
 socket.on('error', (message) => {
     showToast(message);
+    const heldCard = selectedCard !== null && gameState && myPosition ? gameState.players[myPosition].hand[selectedCard] : null;
+    if (heldCard && getCardValue(heldCard) === 'joker') selectedMarbles = [];
     // Don't clear split state on error - let user try again
     renderGame();
 });
@@ -3397,26 +3399,37 @@ function onMarbleClick(marbleOwner, marbleId) {
     }
 
     if (cardValue === 'joker') {
-        if (selectedMarbles.length === 0) {
-            // Selecting source marble - must be able to control it
+        const pickJokerSource = () => {
             if (!canControlMarble(marbleOwner)) {
                 showToast('You cannot move that marble');
                 return;
             }
-            selectedMarbles.push({ player: marbleOwner, marbleId });
+            if (!jokerSourceHasTarget(marbleOwner, marbleId)) {
+                showToast('That marble can\'t jump. Pick one on the track or in start.');
+                return;
+            }
+            selectedMarbles = [{ player: marbleOwner, marbleId }];
+            sfx('select');
+            renderBoard();
             document.getElementById('cardInstruction').textContent =
                 `Joker: Now tap the marble you want to jump onto`;
+        };
+        if (selectedMarbles.length === 0) {
+            pickJokerSource();
             return;
         } else {
-            // Bug 2 Fix: Selecting target marble - can be ANY other player's marble
+            // Selecting target marble - can be ANY other player's marble
             const source = selectedMarbles[0];
             if (marbleOwner === source.player) {
-                showToast('Cannot joker onto your own marble');
+                // Tapping another of your own marbles switches which one jumps
+                if (marbleId !== source.marbleId) pickJokerSource();
                 return;
             }
             const targetMarble = gameState.players[marbleOwner].marbles[marbleId];
-            if (targetMarble.location !== 'track') {
-                showToast('Target marble must be on the track');
+            if (!jokerCanLandOn(source.player, marbleOwner, targetMarble)) {
+                showToast(targetMarble.location !== 'track'
+                    ? 'Target marble must be on the track'
+                    : 'Can\'t land on your partner while their home entrance is blocked');
                 return;
             }
             playCard({
@@ -3934,12 +3947,30 @@ function isMarbleTappable(owner, marbleId) {
     const value = getCardValue(card);
 
     if (value === 'joker') {
-        if (selectedMarbles.length === 0) return canControlMarble(owner);
-        return owner !== selectedMarbles[0].player && marble.location === 'track';
+        if (selectedMarbles.length === 0) return canControlMarble(owner) && jokerSourceHasTarget(owner, marbleId);
+        return jokerCanLandOn(selectedMarbles[0].player, owner, marble);
     }
     if (!canControlMarble(owner)) return false;
     if (value === 'face' || value === 1) return true;
     return marble.location === 'track' || marble.location === 'home';
+}
+
+// Joker rules, the same as the server's: the jumping marble must be on the track or in start,
+// and it lands on another player's track marble (a partner only if their home entrance is clear)
+function jokerCanLandOn(sourceOwner, targetOwner, targetMarble) {
+    if (targetOwner === sourceOwner || !targetMarble || targetMarble.location !== 'track') return false;
+    if (targetOwner === getTeammate(sourceOwner)) {
+        const occupant = getMarbleOnTrack(gameState.board[targetOwner].homeEntry);
+        return !occupant || occupant.player !== targetOwner;
+    }
+    return true;
+}
+
+function jokerSourceHasTarget(owner, marbleId) {
+    const marble = gameState.players[owner].marbles[marbleId];
+    if (!marble || (marble.location !== 'track' && marble.location !== 'start')) return false;
+    return gameState.playerOrder.some(p =>
+        Object.values(gameState.players[p].marbles).some(t => jokerCanLandOn(owner, p, t)));
 }
 
 function hasMoveOfExactly(owner, marbleId, spaces, direction) {
