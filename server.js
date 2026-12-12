@@ -553,14 +553,14 @@ function canPlayCard(gameState, position, card) {
   // Handle face cards and special cards
   if (cardValue === 'A') {
     // Ace: Enter from start OR move 1
-    if (canEnterFromStart(gameState, position)) return true;
+    if (canAnyControllableEnter(gameState, position)) return true;
     if (canMoveAnyMarbleForward(gameState, position, 1)) return true;
     return false;
   }
 
   if (cardValue === 'K' || cardValue === 'J' || cardValue === 'Q') {
     // Face cards: Enter from start OR move 10
-    if (canEnterFromStart(gameState, position)) return true;
+    if (canAnyControllableEnter(gameState, position)) return true;
     if (canMoveAnyMarbleForward(gameState, position, 10)) return true;
     return false;
   }
@@ -597,6 +597,12 @@ function canPlayCard(gameState, position, card) {
   }
 
   return false;
+}
+
+// A finished player plays their partner's marbles, including bringing them out of start (enterBoard allows it)
+function canAnyControllableEnter(gameState, position) {
+  if (canEnterFromStart(gameState, position)) return true;
+  return isPlayerFinished(gameState, position) && canEnterFromStart(gameState, getTeammate(gameState, position));
 }
 
 // Check if player can enter a marble from start
@@ -1269,8 +1275,8 @@ io.on('connection', (socket) => {
 
         // Clear pending split move if it belongs to this player
         if (gameState.pendingSplitMove && gameState.pendingSplitMove.player === position) {
-          console.log(`[RECONNECT] Clearing pending split move for ${playerName}`);
-          gameState.pendingSplitMove = null;
+          console.log(`[RECONNECT] Undoing unfinished split move for ${playerName}`);
+          undoPendingSplit(gameState);
         }
 
         const currentPlayer = gameState.playerOrder[gameState.currentPlayerIndex];
@@ -1530,9 +1536,16 @@ io.on('connection', (socket) => {
       }
     }
 
+    // Starting a split again replaces any unfinished one
+    if (gameState.pendingSplitMove && gameState.pendingSplitMove.player === position) {
+      undoPendingSplit(gameState);
+    }
+    snapshotForSplit(gameState);
+
     // Reset landing effects before processing
     gameState.currentMoveLandingEffects = [];
     const result = moveForward(gameState, marbleOwner, moveData, moveData.spaces);
+    if (!result.success) delete splitSnapshots[gameState.id];
 
     if (result.success) {
       const totalSpaces = cardType === 7 ? 7 : 9;
@@ -1546,6 +1559,7 @@ io.on('connection', (socket) => {
         dealCards(gameState, position, 1);
 
         gameState.pendingSplitMove = null;
+        delete splitSnapshots[gameState.id];
 
         if (checkWinCondition(gameState, position)) {
           const teammate = getTeammate(gameState, position);
@@ -1643,6 +1657,7 @@ io.on('connection', (socket) => {
       dealCards(gameState, position, 1);
 
       gameState.pendingSplitMove = null;
+      delete splitSnapshots[gameState.id];
 
       if (checkWinCondition(gameState, position)) {
         const teammate = getTeammate(gameState, position);
@@ -1666,6 +1681,21 @@ io.on('connection', (socket) => {
     }
   });
 
+  // Take back the first half of a 7 or 9 split
+  socket.on('cancelSplitMove', () => {
+    const gameState = getTableForSocket(socket.id);
+    if (!gameState) return;
+    const position = getPositionForSocket(socket.id);
+    const pending = gameState.pendingSplitMove;
+    if (!pending || pending.player !== position) {
+      socket.emit('splitMoveCancelled');
+      return;
+    }
+    undoPendingSplit(gameState);
+    io.to(gameState.id).emit('gameStateUpdate', gameState);
+    socket.emit('splitMoveCancelled');
+  });
+
   socket.on('playCard', (data) => {
     const gameState = getTableForSocket(socket.id);
     if (!gameState) return;
@@ -1682,7 +1712,8 @@ io.on('connection', (socket) => {
       return;
     }
 
-    gameState.pendingSplitMove = null;
+    // Playing a different card abandons an unfinished split, which puts its first half back
+    undoPendingSplit(gameState);
 
     const player = gameState.players[position];
     if (!player || cardIndex < 0 || cardIndex >= player.hand.length) {
@@ -1748,6 +1779,11 @@ io.on('connection', (socket) => {
       return;
     }
 
+    if (gameState.pendingSplitMove && gameState.pendingSplitMove.player === position) {
+      undoPendingSplit(gameState);
+      io.to(gameState.id).emit('gameStateUpdate', gameState);
+    }
+
     if (hasLegalPlay(gameState, position)) {
       console.log(`[discardCard] REJECTED - ${position} has a legal play available`);
       socket.emit('error', 'You have a legal play available - you must play a card');
@@ -1787,6 +1823,7 @@ io.on('connection', (socket) => {
     gameState.discardPile = [];
     gameState.gameStarted = false;
     gameState.pendingSplitMove = null;
+    delete splitSnapshots[gameState.id];
     gameState.movesLog = [];
     gameState.currentMoveLandingEffects = [];
     gameState.currentPlayerIndex = 0;
@@ -2317,9 +2354,34 @@ function checkWinCondition(gameState, player) {
   return isPlayerFinished(gameState, player) && isPlayerFinished(gameState, teammate);
 }
 
-function nextTurn(gameState) {
-  // Clear any pending split move when turn changes
+// Snapshots taken just before the first half of a 7 or 9 split, so an unfinished split can be undone
+// (kept outside gameState so they aren't sent to every player)
+const splitSnapshots = {};
+
+function snapshotForSplit(gameState) {
+  splitSnapshots[gameState.id] = JSON.parse(JSON.stringify({
+    marbles: Object.fromEntries(gameState.playerOrder.map(p => [p, gameState.players[p].marbles])),
+    board: gameState.board
+  }));
+}
+
+// Put the board back the way it was before an unfinished split started. Returns true if anything was undone.
+function undoPendingSplit(gameState) {
+  const snap = splitSnapshots[gameState.id];
+  delete splitSnapshots[gameState.id];
+  if (!gameState.pendingSplitMove) return false;
   gameState.pendingSplitMove = null;
+  if (!snap) return false;
+  for (const p of Object.keys(snap.marbles)) {
+    if (gameState.players[p]) gameState.players[p].marbles = snap.marbles[p];
+  }
+  gameState.board = snap.board;
+  return true;
+}
+
+function nextTurn(gameState) {
+  // A split still waiting for its second half when the turn moves on is undone
+  undoPendingSplit(gameState);
   const previousIndex = gameState.currentPlayerIndex;
   const previousPlayer = gameState.playerOrder[previousIndex];
   gameState.currentPlayerIndex = (gameState.currentPlayerIndex + 1) % 4;
@@ -2358,7 +2420,7 @@ function skipDisconnectedPlayers(gameState) {
       dealCards(gameState, currentPlayer, 1);
     }
 
-    gameState.pendingSplitMove = null;
+    undoPendingSplit(gameState);
     gameState.currentPlayerIndex = (gameState.currentPlayerIndex + 1) % 4;
     const nextPlayer = gameState.playerOrder[gameState.currentPlayerIndex];
     console.log(`[TURN-SKIP] Advanced to ${nextPlayer}`);

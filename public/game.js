@@ -485,10 +485,39 @@ socket.on('partialMoveSuccess', (data) => {
     };
     
     const direction = cardType === 7 ? 'forward' : 'BACKWARD';
-    document.getElementById('cardInstruction').textContent = 
-        `${cardType}: Now tap a DIFFERENT marble to move it ${remainingSpaces} ${direction}`;
-    
+    document.getElementById('cardInstruction').textContent =
+        `${cardType}: Now tap a DIFFERENT marble to move it ${remainingSpaces} ${direction}. (Tap the card again to undo.)`;
+
     renderGame();
+
+    checkSplitCanFinish();
+});
+
+// If nothing can finish a split, put the first part back instead of leaving the player stuck.
+// Waits for the first marble's animation, since nothing counts as tappable while marbles move.
+function checkSplitCanFinish() {
+    if (!splitMoveState || !splitMoveState.awaitingSecondMarble || !gameState) return;
+    if (isAnimating) {
+        setTimeout(checkSplitCanFinish, 200);
+        return;
+    }
+    const canFinish = gameState.playerOrder.some(owner =>
+        Object.keys(gameState.players[owner].marbles).some(id => safeHasLegalMove(owner, id)));
+    if (!canFinish) {
+        undoSplitMove("That move can't be finished, so it was undone. Try another move.");
+    }
+}
+
+let splitUndoMessage = null;
+function undoSplitMove(message) {
+    splitUndoMessage = message || 'Move undone';
+    socket.emit('cancelSplitMove');
+}
+
+socket.on('splitMoveCancelled', () => {
+    cancelSelection();
+    showNotification(splitUndoMessage || 'Move undone', 'info', 3000);
+    splitUndoMessage = null;
 });
 
 socket.on('splitMoveComplete', () => {
@@ -594,6 +623,10 @@ socket.on('error', (message) => {
     showToast(message);
     const heldCard = selectedCard !== null && gameState && myPosition ? gameState.players[myPosition].hand[selectedCard] : null;
     if (heldCard && getCardValue(heldCard) === 'joker') selectedMarbles = [];
+    if (splitMoveState && splitMoveState.awaitingSecondMarble) {
+        const el = document.getElementById('cardInstruction');
+        if (el) el.textContent = `That marble can't do it. Tap a different marble, or tap the card again to undo.`;
+    }
     // Don't clear split state on error - let user try again
     renderGame();
 });
@@ -1403,6 +1436,19 @@ function isHomePathBlockedFromStart(player, targetHomeIndex) {
     return false;
 }
 
+// Can a marble belonging to mover land where `occupant` is? (same rule as the server)
+// Never on your own marble; on your partner's only while their home entrance isn't taken by their own marble.
+function canLandOn(mover, occupant) {
+    if (!occupant) return true;
+    if (occupant.player === mover) return false;
+    const partner = getTeammate(mover);
+    if (occupant.player === partner) {
+        const entryOccupant = getMarbleOnTrack(gameState.board[partner].homeEntry);
+        if (entryOccupant && entryOccupant.player === partner) return false;
+    }
+    return true;
+}
+
 function getValidDestinations(marbleOwner, marbleId, maxSpaces, direction = 'forward') {
     const marble = gameState.players[marbleOwner].marbles[marbleId];
     if (!marble) return [];
@@ -1494,7 +1540,7 @@ function getValidDestinations(marbleOwner, marbleId, maxSpaces, direction = 'for
                 
                 if (!pathBlocked) {
                     const destOccupant = getMarbleOnTrack(trackDest);
-                    if (!destOccupant || destOccupant.player !== marbleOwner) {
+                    if (canLandOn(marbleOwner, destOccupant)) {
                         validPositions.push({ 
                             type: 'track', 
                             spaces: spaces, 
@@ -1507,7 +1553,7 @@ function getValidDestinations(marbleOwner, marbleId, maxSpaces, direction = 'for
             } else {
                 if (!isPathBlocked(marbleOwner, startPos, trackDest, 'forward')) {
                     const destOccupant = getMarbleOnTrack(trackDest);
-                    if (!destOccupant || destOccupant.player !== marbleOwner) {
+                    if (canLandOn(marbleOwner, destOccupant)) {
                         validPositions.push({ 
                             type: 'track', 
                             spaces: spaces, 
@@ -1524,7 +1570,7 @@ function getValidDestinations(marbleOwner, marbleId, maxSpaces, direction = 'for
             
             if (!isPathBlocked(marbleOwner, startPos, targetPos, 'backward')) {
                 const destOccupant = getMarbleOnTrack(targetPos);
-                if (!destOccupant || destOccupant.player !== marbleOwner) {
+                if (canLandOn(marbleOwner, destOccupant)) {
                     validPositions.push({ 
                         type: 'track', 
                         spaces: spaces, 
@@ -1666,6 +1712,13 @@ function canComplete9CardSplit(firstMarbleOwner, firstMarbleId, firstSpaces) {
             continue;
         }
 
+        // Landing on your partner is only allowed while their home entrance is free of their own marble
+        const partnerOfMover = getTeammate(marble.owner);
+        if (destOccupant && destOccupant.player === partnerOfMover) {
+            const entryOccupant = getMarbleOnTrack(gameState.board[partnerOfMover].homeEntry);
+            if (entryOccupant && entryOccupant.player === partnerOfMover) continue;
+        }
+
         // This marble can complete the backward move!
         return true;
     }
@@ -1712,7 +1765,9 @@ function canComplete7CardSplit(firstMarbleOwner, firstMarbleId, firstSpaces) {
 
     // Teammate's marbles if finished, or if first move into home would finish the player
     let includeTeammate = isPlayerFinished(myPosition);
-    if (!includeTeammate && firstMarbleDest.type === 'home' && firstMarbleOwner === myPosition) {
+    // (only when the first marble is coming in from the track; one already home doesn't add to the count)
+    if (!includeTeammate && firstMarbleDest.type === 'home' && firstMarbleOwner === myPosition &&
+        gameState.players[firstMarbleOwner].marbles[firstMarbleId].location === 'track') {
         let homeCount = 0;
         for (let mId in gameState.players[myPosition].marbles) {
             if (gameState.players[myPosition].marbles[mId].location === 'home') homeCount++;
@@ -1931,7 +1986,7 @@ function getHomeChoiceOptions(marbleOwner, marbleId, spaces) {
     }
     if (!pathBlocked) {
         const destOccupant = getMarbleOnTrack(trackDest);
-        if (!destOccupant || destOccupant.player !== marbleOwner) {
+        if (canLandOn(marbleOwner, destOccupant)) {
             canPassHome = true;
         }
     }
@@ -3465,7 +3520,11 @@ function onCardClick(cardIndex) {
     }
 
     if (splitMoveState && splitMoveState.awaitingSecondMarble) {
-        showToast('Finish your move first: tap your second marble');
+        if (selectedCard === cardIndex) {
+            undoSplitMove();
+        } else {
+            showToast('Finish your move first: tap your second marble (or tap your card again to undo)');
+        }
         return;
     }
 
@@ -4169,8 +4228,7 @@ function marbleHasLegalMove(owner, marbleId) {
 
     if (marble.location === 'start') {
         if (value !== 'face' && value !== 1) return false;
-        const occupant = getMarbleOnTrack(gameState.board[owner].trackEntry);
-        return !occupant || occupant.player !== owner;
+        return canLandOn(owner, getMarbleOnTrack(gameState.board[owner].trackEntry));
     }
 
     if (value === 7) {
