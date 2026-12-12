@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#1a1a2e">
     <title>Minnesota Marbles</title>
     <link rel="stylesheet" href="styles.css">
 </head>
@@ -148,17 +149,17 @@
                     </svg>
                 </div>
 
-                <!-- Player Hand -->
+                <!-- Player Hand (on phones the instruction and Discard button sit in this panel, below the board) -->
                 <div class="hand-container">
                     <div id="cardInstruction" class="card-instruction-overlay"></div>
                     <div class="hand-wrapper">
                         <div id="playerHand" class="hand"></div>
                     </div>
-                </div>
 
-                <!-- Floating Discard Button -->
-                <div class="discard-button-floating">
-                    <button id="discardBtn" class="btn btn-discard" disabled>Discard Card</button>
+                    <!-- Discard Button (floats bottom-right on desktop) -->
+                    <div class="discard-button-floating">
+                        <button id="discardBtn" class="btn btn-discard" disabled>Discard Card</button>
+                    </div>
                 </div>
 
                 <!-- Rules Panel -->

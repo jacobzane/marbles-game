@@ -2909,7 +2909,7 @@ function renderHand() {
 
     hand.forEach((card, index) => {
         const cardEl = document.createElement('div');
-        cardEl.className = 'card' + (selectedCard === index ? ' selected' : '');
+        cardEl.className = 'card' + (selectedCard === index ? ' selected' : '') + (String(card.value).length > 2 ? ' card-long' : '');
         cardEl.dataset.index = index;
         
         const isRed = card.suit === 'hearts' || card.suit === 'diamonds' || card.suit === 'red';

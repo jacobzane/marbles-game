@@ -8,18 +8,21 @@ body {
     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
     background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
     min-height: 100vh;
+    min-height: 100dvh;
     color: #fff;
 }
 
 #app {
     width: 100%;
     min-height: 100vh;
+    min-height: 100dvh;
 }
 
 .screen {
     display: none;
     width: 100%;
     min-height: 100vh;
+    min-height: 100dvh;
 }
 
 .screen.active {
@@ -97,9 +100,11 @@ body {
     color: white;
 }
 
-.position-btn:hover {
-    transform: scale(1.05);
-    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
+@media (hover: hover) {
+    .position-btn:hover {
+        transform: scale(1.05);
+        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
+    }
 }
 
 .error-message {
@@ -252,6 +257,7 @@ body {
 .game-container {
     width: 100%;
     height: 100vh;
+    height: 100dvh;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -294,8 +300,10 @@ body {
     cursor: pointer;
 }
 
-.marble-hit-area:hover + .marble {
-    filter: brightness(1.3);
+@media (hover: hover) {
+    .marble-hit-area:hover + .marble {
+        filter: brightness(1.3);
+    }
 }
 
 /* Hand Container - Fixed at bottom */
@@ -366,9 +374,11 @@ body {
     transition: all 0.2s ease;
 }
 
-.moves-log-toggle:hover {
-    transform: scale(1.05);
-    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4);
+@media (hover: hover) {
+    .moves-log-toggle:hover {
+        transform: scale(1.05);
+        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4);
+    }
 }
 
 .moves-log-panel {
@@ -459,8 +469,10 @@ body {
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
 }
 
-.debug-toggle:hover {
-    background: rgba(40, 40, 70, 0.95);
+@media (hover: hover) {
+    .debug-toggle:hover {
+        background: rgba(40, 40, 70, 0.95);
+    }
 }
 
 .debug-panel-inner {
@@ -529,9 +541,11 @@ body {
     transition: all 0.2s ease;
 }
 
-.rules-toggle:hover {
-    transform: scale(1.05);
-    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4);
+@media (hover: hover) {
+    .rules-toggle:hover {
+        transform: scale(1.05);
+        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4);
+    }
 }
 
 .rules-panel {
@@ -643,10 +657,12 @@ body {
     z-index: 1;
 }
 
-.card:hover {
-    transform: translateY(40px);
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
-    z-index: 10;
+@media (hover: hover) {
+    .card:hover:not(.selected) {
+        transform: translateY(40px);
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
+        z-index: 10;
+    }
 }
 
 .card.selected {
@@ -723,9 +739,11 @@ body {
     color: white;
 }
 
-.btn-primary:hover:not(:disabled) {
-    transform: translateY(-2px);
-    box-shadow: 0 4px 15px rgba(102, 126, 234, 0.4);
+@media (hover: hover) {
+    .btn-primary:hover:not(:disabled) {
+        transform: translateY(-2px);
+        box-shadow: 0 4px 15px rgba(102, 126, 234, 0.4);
+    }
 }
 
 .btn-secondary {
@@ -733,8 +751,10 @@ body {
     color: white;
 }
 
-.btn-secondary:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.3);
+@media (hover: hover) {
+    .btn-secondary:hover:not(:disabled) {
+        background: rgba(255, 255, 255, 0.3);
+    }
 }
 
 .btn-discard {
@@ -742,8 +762,10 @@ body {
     color: white;
 }
 
-.btn-discard:hover:not(:disabled) {
-    background: #c0392b;
+@media (hover: hover) {
+    .btn-discard:hover:not(:disabled) {
+        background: #c0392b;
+    }
 }
 
 /* Modal */
@@ -883,79 +905,7 @@ body {
     }
 }
 
-@media (max-width: 600px) {
-    .card {
-        width: 55px;
-        height: 85px;
-        padding-top: 6px;
-        transform: translateY(42px);
-    }
-
-    .card:hover {
-        transform: translateY(34px);
-    }
-
-    .card.selected {
-        transform: translateY(30px);
-    }
-
-    .card-value, .card-suit {
-        font-size: 1rem;
-    }
-
-    .hand {
-        gap: 5px;
-    }
-
-    .hand-wrapper {
-        height: 85px;
-    }
-
-    .hand-container {
-        height: 85px;
-    }
-
-    .discard-button-floating {
-        right: 10px;
-        bottom: 60px;
-    }
-
-    .card-instruction-overlay {
-        font-size: 0.85rem;
-        padding: 8px 15px;
-        max-width: 90%;
-    }
-
-    /* Larger touch targets for marbles on mobile */
-    .marble-hit-area {
-        r: 20;
-    }
-
-    .rules-toggle {
-        padding: 8px 12px;
-        font-size: 0.85rem;
-    }
-
-    .rules-panel {
-        width: calc(100vw - 40px);
-        left: -10px;
-    }
-
-    .moves-log-toggle {
-        padding: 8px 12px;
-        font-size: 1rem;
-    }
-
-    .moves-log-panel {
-        width: calc(100vw - 40px);
-        right: -10px;
-    }
-
-    .btn {
-        padding: 10px 20px;
-        font-size: 0.9rem;
-    }
-}
+/* Phone layouts: see the end of this file */
 
 /* Turn indicator edge glows */
 .turn-glow-bottom, .turn-glow-top, .turn-glow-left, .turn-glow-right {
@@ -1065,8 +1015,10 @@ body {
     transition: border-color 0.2s;
 }
 
-.table-card:hover {
-    border-color: rgba(255, 255, 255, 0.3);
+@media (hover: hover) {
+    .table-card:hover {
+        border-color: rgba(255, 255, 255, 0.3);
+    }
 }
 
 .table-card-header {
@@ -1243,4 +1195,393 @@ body {
 
 @keyframes spin {
     to { transform: rotate(360deg); }
+}
+
+/* ============ TOUCH & PHONE SUPPORT ============ */
+
+html {
+    -webkit-text-size-adjust: 100%;
+}
+
+body {
+    -webkit-tap-highlight-color: transparent;
+}
+
+/* No double-tap-to-zoom delay on controls */
+button, .btn, .card, .table-card, #gameBoard {
+    touch-action: manipulation;
+}
+
+/* While playing: no text selection or long-press menus, and no pull-to-refresh */
+#gameScreen {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+}
+
+html:has(#gameScreen.active),
+body:has(#gameScreen.active) {
+    overflow: hidden;
+    overscroll-behavior: none;
+}
+
+/* Marbles you can move with the selected card */
+.actionable-ring {
+    fill: none;
+    stroke: #FFD700;
+    stroke-width: 3;
+    pointer-events: none;
+    animation: actionablePulse 1.2s ease-in-out infinite;
+}
+
+@keyframes actionablePulse {
+    0%, 100% { stroke-opacity: 1; }
+    50% { stroke-opacity: 0.35; }
+}
+
+/* Lobby screens: let tall content scroll instead of being cut off at the top */
+.screen.active > .lobby-container,
+.screen.active > .login-container,
+.screen.active > .win-container {
+    margin: auto;
+}
+
+/* ---- Phones held upright ---- */
+@media (max-width: 600px) {
+    .screen.active {
+        align-items: flex-start;
+        padding: calc(env(safe-area-inset-top, 0px) + 16px) 12px calc(env(safe-area-inset-bottom, 0px) + 16px);
+    }
+
+    #gameScreen.screen.active {
+        padding: 0;
+    }
+
+    .lobby-container, .login-container {
+        padding: 24px 18px;
+        width: 100%;
+    }
+
+    .win-container {
+        padding: 32px 20px;
+        width: 100%;
+    }
+
+    .lobby-container h1, .login-container h1 {
+        font-size: 1.9rem;
+    }
+
+    .win-container h1 {
+        font-size: 2.2rem;
+    }
+
+    .lobby-container p, .login-container p {
+        margin-bottom: 18px;
+    }
+
+    .position-btn {
+        padding: 16px 12px;
+        font-size: 1.05rem;
+    }
+
+    #gamePassword {
+        font-size: 16px; /* 16px stops iOS zooming in when the field is focused */
+    }
+
+    .table-lobby-name input, #playerName {
+        font-size: 16px;
+    }
+
+    /* Game screen: toolbar row on top, board, then the hand panel */
+    .game-container {
+        padding-top: calc(env(safe-area-inset-top, 0px) + 54px);
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        padding-left: env(safe-area-inset-left, 0px);
+        padding-right: env(safe-area-inset-right, 0px);
+    }
+
+    .board-container {
+        flex: 1 1 auto;
+        min-height: 0;
+        padding: 0 2px;
+    }
+
+    #gameBoard {
+        width: 100%;
+        height: 100%;
+    }
+
+    .rules-panel-floating,
+    .moves-log-floating,
+    .debug-panel {
+        top: calc(env(safe-area-inset-top, 0px) + 8px);
+        bottom: auto;
+    }
+
+    .rules-panel-floating {
+        left: calc(env(safe-area-inset-left, 0px) + 8px);
+    }
+
+    .debug-panel {
+        left: calc(env(safe-area-inset-left, 0px) + 92px);
+    }
+
+    .moves-log-floating {
+        right: calc(env(safe-area-inset-right, 0px) + 8px);
+    }
+
+    .rules-toggle,
+    .moves-log-toggle {
+        height: 40px;
+        min-width: 44px;
+        padding: 0 14px;
+        font-size: 0.95rem;
+    }
+
+    .debug-toggle {
+        width: 40px;
+        height: 40px;
+    }
+
+    .debug-panel-inner {
+        top: 50px;
+        bottom: auto;
+    }
+
+    .rules-panel {
+        width: calc(100vw - 16px);
+        max-height: calc(100dvh - 120px);
+    }
+
+    .rules-content {
+        max-height: calc(100dvh - 160px);
+    }
+
+    .moves-log-panel {
+        width: calc(100vw - 16px);
+    }
+
+    .hand-container {
+        flex: 0 0 auto;
+        height: auto;
+        padding: 6px 8px 10px;
+        gap: 8px;
+        background: linear-gradient(to top, rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.1));
+    }
+
+    .card-instruction-overlay {
+        position: static;
+        transform: none;
+        max-width: none;
+        width: 100%;
+        font-size: 0.9rem;
+        padding: 8px 12px;
+    }
+
+    .hand-wrapper {
+        height: auto;
+        flex: 0 0 auto;
+        padding-top: 8px; /* room for the selected card to lift */
+    }
+
+    .hand {
+        gap: 6px;
+        width: 100%;
+    }
+
+    .card {
+        width: min(17vw, 72px);
+        height: auto;
+        aspect-ratio: 5 / 7;
+        padding-top: 8px;
+        transform: none;
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .card.selected {
+        transform: translateY(-8px);
+    }
+
+    .card-value, .card-suit {
+        font-size: 1.35rem;
+    }
+
+    .discard-button-floating {
+        position: static;
+        display: flex;
+        justify-content: center;
+    }
+
+    .btn-discard {
+        min-width: 60%;
+        min-height: 44px;
+    }
+
+    .modal-content {
+        padding: 20px 16px;
+    }
+
+    .game-notification {
+        top: calc(env(safe-area-inset-top, 0px) + 56px);
+        width: max-content;
+        max-width: calc(100vw - 24px);
+        text-align: center;
+        padding: 12px 18px;
+        font-size: 0.95rem;
+    }
+}
+
+/* ---- Phones held sideways: board on the left, hand panel on the right ---- */
+@media (orientation: landscape) and (max-height: 500px) {
+    .screen.active {
+        align-items: flex-start;
+        padding: 12px calc(env(safe-area-inset-right, 0px) + 12px) 12px calc(env(safe-area-inset-left, 0px) + 12px);
+    }
+
+    #gameScreen.screen.active {
+        padding: 0;
+    }
+
+    .lobby-container, .login-container, .win-container {
+        padding: 20px 24px;
+    }
+
+    .lobby-container h1, .login-container h1, .win-container h1 {
+        font-size: 1.7rem;
+    }
+
+    .game-container {
+        flex-direction: row;
+        padding-left: env(safe-area-inset-left, 0px);
+        padding-right: env(safe-area-inset-right, 0px);
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    .board-container {
+        flex: 0 0 auto;
+        height: 100%;
+        aspect-ratio: 1 / 1;
+        padding: 2px;
+    }
+
+    #gameBoard {
+        width: 100%;
+        height: 100%;
+    }
+
+    .hand-container {
+        flex: 1 1 auto;
+        height: 100%;
+        min-width: 0;
+        padding: 60px 10px 10px;
+        justify-content: center;
+        gap: 10px;
+        background: none;
+    }
+
+    .card-instruction-overlay {
+        position: static;
+        transform: none;
+        max-width: none;
+        width: 100%;
+        font-size: 0.85rem;
+    }
+
+    .hand-wrapper {
+        height: auto;
+        flex: 0 0 auto;
+        padding-top: 8px;
+    }
+
+    .hand {
+        gap: 6px;
+        flex-wrap: wrap;
+    }
+
+    .card {
+        width: 56px;
+        height: 80px;
+        padding-top: 6px;
+        transform: none;
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .card.selected {
+        transform: translateY(-8px);
+    }
+
+    .card-value, .card-suit {
+        font-size: 1.15rem;
+    }
+
+    .discard-button-floating {
+        position: static;
+        display: flex;
+        justify-content: center;
+    }
+
+    .btn-discard {
+        min-height: 44px;
+    }
+
+    /* Toolbar along the top of the right-hand panel */
+    .rules-panel-floating,
+    .moves-log-floating,
+    .debug-panel {
+        top: 8px;
+        bottom: auto;
+    }
+
+    .rules-panel-floating {
+        left: auto;
+        right: calc(env(safe-area-inset-right, 0px) + 64px);
+    }
+
+    .moves-log-floating {
+        right: calc(env(safe-area-inset-right, 0px) + 8px);
+    }
+
+    .debug-panel {
+        left: auto;
+        right: calc(env(safe-area-inset-right, 0px) + 150px);
+    }
+
+    .rules-toggle,
+    .moves-log-toggle {
+        height: 40px;
+        padding: 0 12px;
+    }
+
+    .debug-toggle {
+        width: 40px;
+        height: 40px;
+    }
+
+    .rules-panel {
+        left: auto;
+        right: -56px;
+        max-height: calc(100dvh - 60px);
+    }
+
+    .rules-content {
+        max-height: calc(100dvh - 100px);
+    }
+
+    .debug-panel-inner {
+        top: 50px;
+        bottom: auto;
+        left: auto;
+        right: 0;
+    }
+
+    .game-notification {
+        top: 8px;
+        max-width: 60vw;
+    }
+}
+
+/* Long card labels ("Joker") need a smaller font to fit narrow cards */
+.card-long .card-value {
+    font-size: 1rem;
+    letter-spacing: -0.02em;
 }
