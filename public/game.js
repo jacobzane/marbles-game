@@ -128,10 +128,17 @@ socket.on('connect', () => {
 
 // Animation state
 let isAnimating = false;
-let animationQueue = [];
-let previousMarblePositions = null; // To track position changes
+let animationQueue = []; // Moves waiting their turn to be shown, oldest first
+let currentAnimation = null; // The move being shown right now
+let animationHidden = []; // Marbles drawn by the animation layer instead of the board
+let pendingTurnGlow = false; // The turn changed while a move was still being shown
+let animationSafetyTimer = null;
+let dealState = null; // { index }: the new card in your hand that is still flying in from the deck
 let turnGlowPlayerIndex = null; // Which player's turn glow to show (delayed for smooth animations)
 let turnGlowTimeout = null; // Timeout for delayed turn glow updates
+// Moving marbles, ripples and flying cards live here so redrawing the board never wipes them
+const animLayer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+animLayer.setAttribute('pointer-events', 'none');
 
 // DOM Elements
 const passwordScreen = document.getElementById('passwordScreen');
@@ -258,7 +265,7 @@ socket.on('joinSuccess', (data) => {
         console.log(`[RECONNECT] Successfully rejoined ${currentTableId} as ${myPlayerName} (${myPosition})`);
         isReconnecting = false;
         // Reset client state that could be stale from before disconnect
-        isAnimating = false;
+        resetAnimations();
         splitMoveState = null;
         homeChoiceState = null;
         selectedCard = null;
@@ -301,7 +308,7 @@ socket.on('joinError', (message) => {
         splitMoveState = null;
         homeChoiceState = null;
         selectedCard = null;
-        isAnimating = false;
+        resetAnimations();
         hideDisconnectOverlay();
         showLobby();
         showNotification('That game has ended (the server may have restarted). Start a new one or ask for a new invite.', 'error');
@@ -344,6 +351,7 @@ socket.on('gameStarted', (state) => {
     selectedMarbles = [];
     selectedStartingPlayer = null;
     turnGlowPlayerIndex = state.currentPlayerIndex; // Initialize turn glow immediately on game start
+    resetAnimations();
     sfx('deal');
     noMovesThisTurn = false;
     lastAnnouncedTurn = null;
@@ -360,6 +368,9 @@ socket.on('gameStateUpdate', (state) => {
 
     // Capture the latest move timestamp to detect new entries (length-based check breaks when log is capped at 20)
     const oldLatestTimestamp = gameState && gameState.movesLog && gameState.movesLog.length > 0 ? gameState.movesLog[0].timestamp : 0;
+    const oldPendingSplit = gameState ? gameState.pendingSplitMove : null;
+    const oldHand = gameState && myPosition && gameState.players[myPosition] ? gameState.players[myPosition].hand.slice() : null;
+    const oldHandRects = Array.from(playerHand.children).map(el => el.getBoundingClientRect());
 
     // Capture old marble positions before updating state
     const oldPositions = captureMarblePositions();
@@ -394,54 +405,73 @@ socket.on('gameStateUpdate', (state) => {
     const newPositions = captureMarblePositions();
     const changes = detectMarbleChanges(oldPositions, newPositions);
 
-    // Schedule turn glow update with delay (1.5s) so all clients stay in sync
-    // Clear any pending turn glow update
+    // Show the new turn after a short pause (1.5s), and never before the move has finished playing out
     if (turnGlowTimeout) {
         clearTimeout(turnGlowTimeout);
     }
-    // Delay turn glow update by 1.5 seconds to allow animations to complete
+    pendingTurnGlow = false;
     turnGlowTimeout = setTimeout(() => {
-        turnGlowPlayerIndex = gameState.currentPlayerIndex;
-        renderBoard(); // Re-render board with updated turn glow
-        updateTurnGlow();
-        onTurnShown();
+        turnGlowTimeout = null;
+        if (isAnimating) {
+            pendingTurnGlow = true; // shown as soon as the animation ends
+            return;
+        }
+        showTurnNow();
     }, 1500);
 
     announceMove();
     if (previousPlayer !== currentPlayer) noMovesThisTurn = false;
 
-    if (changes.length > 0 && !isAnimating) {
-        // Hide marbles that are moving (they'll be animated)
-        renderBoardWithHiddenMarbles(changes);
-        renderHand();
-        renderGameInfo();
-        renderMovesLog();
-        renderDebugPanel();
+    // What just happened: a new move-log entry, or the first half of a 7 or 9
+    const newLatestTimestamp = gameState.movesLog && gameState.movesLog.length > 0 ? gameState.movesLog[0].timestamp : 0;
+    const latestMove = newLatestTimestamp > oldLatestTimestamp ? gameState.movesLog[0] : null;
+    const latestSeat = latestMove ? gameState.playerOrder.find(seat =>
+        gameState.players[seat] && gameState.players[seat].name === latestMove.player) : null;
+    const splitStarted = !oldPendingSplit && gameState.pendingSplitMove ? gameState.pendingSplitMove : null;
+    const isJokerPlay = !!(latestMove && latestMove.action === 'played' && !oldPendingSplit && /joker/i.test(latestMove.card));
 
-        // Play animations, then re-render
-        playAnimations(changes, () => {
-            // Animation complete - re-render the board
-            renderBoard();
-        });
-    } else {
-        // No marble animation - render immediately (turn glow still delayed)
-        renderGame();
-
-        // Check for discard animation AFTER rendering so the animated element isn't wiped
-        const newLatestTimestamp = gameState.movesLog && gameState.movesLog.length > 0 ? gameState.movesLog[0].timestamp : 0;
-        if (newLatestTimestamp > oldLatestTimestamp) {
-            const latestMove = gameState.movesLog[0];
-            if (latestMove.action === 'discarded') {
-                const discardingPlayer = gameState.playerOrder.find(seat =>
-                    gameState.players[seat] && gameState.players[seat].name === latestMove.player
-                );
-                if (discardingPlayer) {
-                    playDiscardAnimation(discardingPlayer);
-                }
-            }
+    // Which of your cards left your hand (for the new-card animation)
+    let playedIndex = -1;
+    const newHand = myPosition && gameState.players[myPosition] ? gameState.players[myPosition].hand : null;
+    if (latestMove && latestSeat === myPosition && oldHand && newHand && oldHand.length === newHand.length && oldHand.length > 0) {
+        playedIndex = oldHand.length - 1;
+        for (let i = 0; i < newHand.length - 1; i++) {
+            if (oldHand[i].value !== newHand[i].value || oldHand[i].suit !== newHand[i].suit) { playedIndex = i; break; }
         }
     }
+
+    if (changes.length > 0) {
+        // Moving marbles are drawn by the animation layer until they land
+        queueAnimation(changes, isJokerPlay);
+    }
+    renderGame();
+
+    // Show the card that was just played, flying in from the player who played it
+    if (splitStarted) {
+        const card = gameState.players[splitStarted.player] && gameState.players[splitStarted.player].hand[splitStarted.cardIndex];
+        if (card) showPlayedCard(splitStarted.player, cardLabel(card), splitStarted.player === myPosition ? oldHandRects[splitStarted.cardIndex] : null);
+    } else if (latestMove && latestSeat && latestMove.action === 'played' && !oldPendingSplit) {
+        showPlayedCard(latestSeat, latestMove.card, latestSeat === myPosition ? oldHandRects[playedIndex] : null);
+    }
+
+    if (latestMove && latestMove.action === 'discarded' && latestSeat) {
+        playDiscardAnimation(latestSeat);
+    }
+
+    // Your replacement card comes from the deck after a moment
+    if (playedIndex >= 0) {
+        animateNewCard(playedIndex, oldHandRects);
+    }
 });
+
+// Show whose turn it is now (glow, "Your turn!" banner)
+function showTurnNow() {
+    if (!gameState || !gameState.gameStarted) return;
+    turnGlowPlayerIndex = gameState.currentPlayerIndex;
+    renderBoard();
+    updateTurnGlow();
+    onTurnShown();
+}
 
 socket.on('partialMoveSuccess', (data) => {
     const { remainingSpaces, cardType, playerFinished } = data;
@@ -2034,7 +2064,7 @@ function rippleAt(x, y, color, big = false) {
         class: 'ripple',
         'pointer-events': 'none'
     });
-    svg.appendChild(ring);
+    animLayer.appendChild(ring);
     const start = performance.now();
     const duration = big ? 700 : 550;
     const maxR = big ? 46 : 32;
@@ -2047,15 +2077,13 @@ function rippleAt(x, y, color, big = false) {
     requestAnimationFrame(frame);
 }
 
-// Animate marble along track path, hopping smoothly from space to space
-function animateAlongTrackPath(marble, trackPositions, callback) {
-    if (!trackPositions || trackPositions.length < 2) {
+// Animate marble through a list of board points, hopping smoothly from space to space
+function animateAlongPoints(marble, points, callback) {
+    if (!points || points.length < 2) {
         if (callback) callback();
         return;
     }
 
-    const rotationOffset = getRotationOffset();
-    const points = trackPositions.map(p => getSquarePosition(p, 400, 400, 680, rotationOffset));
     let index = 0;
     marble.setAttribute('cx', points[0].x);
     marble.setAttribute('cy', points[0].y);
@@ -2192,7 +2220,7 @@ function playDiscardAnimation(discardingPlayer) {
 
     // Set initial position
     cardGroup.setAttribute('transform', `translate(${startX}, ${startY})`);
-    svg.appendChild(cardGroup);
+    animLayer.appendChild(cardGroup);
 
     // Animate
     const duration = 1200;
@@ -2284,215 +2312,353 @@ function detectMarbleChanges(oldPositions, newPositions) {
     return changes;
 }
 
-// Determine animation type based on move characteristics
-function categorizeMove(change) {
-    const { from, to, player } = change;
+// ---------- Move animation queue ----------
+// Every game update that moves marbles becomes one entry. Entries play one after another,
+// so a quick second move (like the back half of a 9) never skips its animation.
 
-    // If marble was sent back to start, it's a landing effect (direct line)
-    if (to.location === 'start' && from.location === 'track') {
-        return 'direct'; // Marble got knocked back
-    }
+const marbleKey = c => `${c.player}-${c.marbleId}`;
 
-    // Track to track movement
-    if (from.location === 'track' && to.location === 'track') {
-        // Joker moves should always be direct line
-        if (gameState.lastPlayedCard === 'Joker') {
-            return 'direct';
-        }
-        // Check if this is a teammate bump (marble sent to its own home entry)
-        // This happens when landing on a teammate - they go directly to their home entry
-        const homeEntry = gameState.board[player]?.homeEntry;
-        if (to.position === homeEntry && from.position !== homeEntry) {
-            // Likely a teammate bump - use direct line animation
-            return 'direct';
-        }
-        // Regular track movement - slide along track
-        return 'track';
-    }
-
-    // Track to home - need to slide along track, then enter home
-    if (from.location === 'track' && to.location === 'home') {
-        return 'track-to-home';
-    }
-
-    // Home to home - direct (within home movement)
-    if (from.location === 'home' && to.location === 'home') {
-        return 'direct';
-    }
-
-    // Start to track (exiting start) - direct line
-    if (from.location === 'start' && to.location === 'track') {
-        return 'direct';
-    }
-
-    // Default to direct for any other cases
-    return 'direct';
+function resetAnimations() {
+    animationQueue = [];
+    currentAnimation = null;
+    animationHidden = [];
+    isAnimating = false;
+    pendingTurnGlow = false;
+    if (animationSafetyTimer) clearTimeout(animationSafetyTimer);
+    animationSafetyTimer = null;
+    while (animLayer.firstChild) animLayer.firstChild.remove();
 }
 
-// Play all animations for detected changes
-function playAnimations(changes, callback) {
-    if (!changes || changes.length === 0) {
-        if (callback) callback();
+// A stand-in marble drawn where the real one was, until its animation moves it
+function makeGhostMarble(change) {
+    const pos = getMarbleVisualPosition(change.from.location, change.from.position, change.player);
+    const el = createAnimatedMarble(getPlayerColor(change.player), pos.x, pos.y);
+    animLayer.appendChild(el);
+    return el;
+}
+
+function queueAnimation(changes, isJoker) {
+    // A marble already waiting in an earlier entry gets its stand-in when its own entry starts
+    const busy = new Set();
+    if (currentAnimation) currentAnimation.changes.forEach(c => busy.add(marbleKey(c)));
+    animationQueue.forEach(e => e.changes.forEach(c => busy.add(marbleKey(c))));
+
+    const entry = { changes, isJoker, ghosts: {} };
+    changes.forEach(c => {
+        if (!busy.has(marbleKey(c))) entry.ghosts[marbleKey(c)] = makeGhostMarble(c);
+    });
+    animationQueue.push(entry);
+    animationHidden = animationHidden.concat(changes);
+    if (!isAnimating) runNextAnimation();
+}
+
+function runNextAnimation() {
+    const entry = animationQueue.shift();
+    if (!entry) {
+        isAnimating = false;
+        currentAnimation = null;
+        animationHidden = [];
+        renderBoard();
+        if (pendingTurnGlow) {
+            pendingTurnGlow = false;
+            showTurnNow();
+        }
         return;
     }
-
     isAnimating = true;
-    const svg = document.getElementById('gameBoard');
-
-    // Separate primary move from secondary effects (e.g., knocked marbles)
-    // Primary move: usually the first change that's a track/track-to-home move
-    // Secondary: marbles sent back to start
-
-    const primaryMoves = changes.filter(c => {
-        const type = categorizeMove(c);
-        return type === 'track' || type === 'track-to-home';
+    currentAnimation = entry;
+    entry.changes.forEach(c => {
+        if (!entry.ghosts[marbleKey(c)]) entry.ghosts[marbleKey(c)] = makeGhostMarble(c);
     });
 
-    const secondaryMoves = changes.filter(c => {
-        const type = categorizeMove(c);
-        return type === 'direct' && c.to.location === 'start';
-    });
+    let finished = false;
+    const finish = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(animationSafetyTimer);
+        Object.values(entry.ghosts).forEach(g => g.remove());
+        animationHidden = animationHidden.filter(c => !entry.changes.includes(c));
+        currentAnimation = null;
+        if (animationQueue.length > 0) renderBoard(); // show this move's result before the next one
+        runNextAnimation();
+    };
+    // Never let a stuck animation freeze the game
+    animationSafetyTimer = setTimeout(finish, 10000);
+    playMoveEntry(entry, finish);
+}
 
-    const otherMoves = changes.filter(c => {
-        const type = categorizeMove(c);
-        return type === 'direct' && c.to.location !== 'start';
-    });
+// b was sitting where a landed
+function landedOn(a, b) {
+    return a !== b && b.from.location === 'track' && a.to.location === 'track' && a.to.position === b.from.position;
+}
 
-    let completedAnimations = 0;
-    const totalAnimations = changes.length;
+function isBumpResult(c) {
+    if (c.from.location !== 'track') return false;
+    if (c.to.location === 'start') return true; // sent back to start
+    const homeEntry = gameState.board[c.player] && gameState.board[c.player].homeEntry;
+    return c.to.location === 'track' && c.to.position === homeEntry; // partner bumped to their home entrance
+}
 
-    function checkComplete() {
-        completedAnimations++;
-        if (completedAnimations >= totalAnimations) {
-            isAnimating = false;
-            renderBoard(); // Re-render to show final state
-            if (callback) callback();
+function playMoveEntry(entry, done) {
+    const changes = entry.changes;
+    let victims = changes.filter(b => isBumpResult(b) && changes.some(a => landedOn(a, b)));
+    let movers = changes.filter(c => !victims.includes(c));
+    if (movers.length === 0) { movers = changes; victims = []; } // should never happen; just play everything
+
+    let remaining = changes.length;
+    const started = new Set();
+    const oneDone = () => { if (--remaining <= 0) done(); };
+
+    // When a marble lands on someone, they go flying only once it actually arrives
+    function hitWhoWasThere(attacker) {
+        const hit = victims.filter(v => !started.has(v) && landedOn(attacker, v));
+        if (hit.length > 0) {
+            const at = getMarbleVisualPosition('track', attacker.to.position, attacker.player);
+            sfx('hit');
+            rippleAt(at.x, at.y, '#ffffff', true);
+            if (navigator.vibrate && hit.some(v => v.player === myPosition)) navigator.vibrate(60);
         }
-    }
-
-    // Animate primary moves first
-    function animatePrimaryMoves(onDone) {
-        if (primaryMoves.length === 0) {
-            onDone();
-            return;
-        }
-
-        let completed = 0;
-        primaryMoves.forEach(change => {
-            const startPos = getMarbleVisualPosition(change.from.location, change.from.position, change.player);
-            const endPos = getMarbleVisualPosition(change.to.location, change.to.position, change.player);
-
-            const marble = createAnimatedMarble(getPlayerColor(change.player), startPos.x, startPos.y);
-            svg.appendChild(marble);
-
-            const moveType = categorizeMove(change);
-
-            if (moveType === 'track') {
-                // Determine direction based on distance
-                const fwdDist = (change.to.position - change.from.position + 72) % 72;
-                const bwdDist = (change.from.position - change.to.position + 72) % 72;
-                const direction = fwdDist <= bwdDist ? 'forward' : 'backward';
-
-                const trackPath = getTrackPath(change.from.position, change.to.position, direction);
-                animateAlongTrackPath(marble, trackPath, () => {
-                    rippleAt(endPos.x, endPos.y, getPlayerColor(change.player));
-                    marble.remove();
-                    completed++;
-                    checkComplete();
-                    if (completed >= primaryMoves.length) onDone();
-                });
-            } else if (moveType === 'track-to-home') {
-                // Animate along track to home entry, then direct to home position
-                const homeEntry = gameState.board[change.player].homeEntry;
-                const fwdDist = (homeEntry - change.from.position + 72) % 72;
-                const bwdDist = (change.from.position - homeEntry + 72) % 72;
-                const direction = fwdDist <= bwdDist ? 'forward' : 'backward';
-
-                const trackPath = getTrackPath(change.from.position, homeEntry, direction);
-                animateAlongTrackPath(marble, trackPath, () => {
-                    // Now animate into home
-                    const homeEntryVisual = getMarbleVisualPosition('track', homeEntry, change.player);
-                    animateDirectLine(marble, homeEntryVisual, endPos, () => {
-                        sfx('home');
-                        rippleAt(endPos.x, endPos.y, '#FFD700', true);
-                        marble.remove();
-                        completed++;
-                        checkComplete();
-                        if (completed >= primaryMoves.length) onDone();
-                    });
-                });
-            }
-        });
-    }
-
-    // Animate secondary moves (knocked marbles) after primary
-    function animateSecondaryMoves(onDone) {
-        if (secondaryMoves.length === 0) {
-            onDone();
-            return;
-        }
-
-        let completed = 0;
-        secondaryMoves.forEach(change => {
-            const startPos = getMarbleVisualPosition(change.from.location, change.from.position, change.player);
-            const endPos = getMarbleVisualPosition(change.to.location, change.to.position, change.player);
-
-            const marble = createAnimatedMarble(getPlayerColor(change.player), startPos.x, startPos.y);
-            svg.appendChild(marble);
-
-            // Knocked back to start
-            sfx('knock');
-            rippleAt(startPos.x, startPos.y, '#ff5252', true);
-            marble.classList.add('knocked');
-
-            animateDirectLine(marble, startPos, endPos, () => {
-                marble.remove();
-                completed++;
-                checkComplete();
-                if (completed >= secondaryMoves.length) onDone();
+        hit.forEach(v => {
+            started.add(v);
+            animateBumped(v, entry.ghosts[marbleKey(v)], () => {
+                hitWhoWasThere(v); // a bumped partner can bump whoever is on their home entrance
+                oneDone();
             });
         });
     }
 
-    // Animate other moves (e.g., start to track, home movement)
-    function animateOtherMoves() {
-        if (otherMoves.length === 0) {
-            return;
-        }
-
-        otherMoves.forEach(change => {
-            const startPos = getMarbleVisualPosition(change.from.location, change.from.position, change.player);
-            const endPos = getMarbleVisualPosition(change.to.location, change.to.position, change.player);
-
-            const marble = createAnimatedMarble(getPlayerColor(change.player), startPos.x, startPos.y);
-            svg.appendChild(marble);
-
-            if (change.from.location === 'start') sfx('enter');
-            else if (change.to.location === 'home') sfx('home');
-            else sfx('bump'); // Joker jump or a teammate bumped to their home entrance
-
-            animateDirectLine(marble, startPos, endPos, () => {
-                rippleAt(endPos.x, endPos.y, change.to.location === 'home' ? '#FFD700' : getPlayerColor(change.player));
-                marble.remove();
-                checkComplete();
-            });
-        });
-    }
-
-    // Start animation sequence
-    animatePrimaryMoves(() => {
-        animateSecondaryMoves(() => {
-            // Secondary done
+    movers.forEach(m => {
+        started.add(m);
+        animateMover(m, entry.ghosts[marbleKey(m)], entry.isJoker, () => {
+            hitWhoWasThere(m);
+            oneDone();
         });
     });
 
-    // Other moves can happen in parallel with primary
-    animateOtherMoves();
+    // Anyone left over (shouldn't happen) still gets moved
+    const leftover = victims.filter(v => !changes.some(a => landedOn(a, v)));
+    leftover.forEach(v => { started.add(v); animateBumped(v, entry.ghosts[marbleKey(v)], oneDone); });
+}
+
+// Board points a marble passes through, one per space, for an ordinary move
+function getStepPoints(change) {
+    const { from, to, player } = change;
+    const rotationOffset = getRotationOffset();
+    const trackPoint = p => getSquarePosition(p, 400, 400, 680, rotationOffset);
+    const homePoint = i => getMarbleVisualPosition('home', i, player);
+
+    if (from.location === 'track' && to.location === 'track') {
+        const fwd = (to.position - from.position + 72) % 72;
+        const bwd = (from.position - to.position + 72) % 72;
+        return getTrackPath(from.position, to.position, fwd <= bwd ? 'forward' : 'backward').map(trackPoint);
+    }
+    if (from.location === 'track' && to.location === 'home') {
+        const homeEntry = gameState.board[player].homeEntry;
+        const points = getTrackPath(from.position, homeEntry, 'forward').map(trackPoint);
+        for (let i = 0; i <= to.position; i++) points.push(homePoint(i));
+        return points;
+    }
+    if (from.location === 'home' && to.location === 'home') {
+        const points = [];
+        for (let i = from.position; i <= to.position; i++) points.push(homePoint(i));
+        return points;
+    }
+    return null;
+}
+
+// The marble the card moved
+function animateMover(change, marble, isJoker, done) {
+    const endPos = getMarbleVisualPosition(change.to.location, change.to.position, change.player);
+    const steps = isJoker ? null : getStepPoints(change);
+    const land = () => {
+        if (change.to.location === 'home') {
+            sfx('home');
+            rippleAt(endPos.x, endPos.y, '#FFD700', true);
+        } else {
+            rippleAt(endPos.x, endPos.y, getPlayerColor(change.player));
+        }
+        done();
+    };
+    if (steps && steps.length >= 2) {
+        animateAlongPoints(marble, steps, land);
+        return;
+    }
+    // Coming out of start, or a Joker jump: one smooth leap
+    const startPos = getMarbleVisualPosition(change.from.location, change.from.position, change.player);
+    sfx(change.from.location === 'start' && !isJoker ? 'enter' : 'bump');
+    animateDirectLine(marble, startPos, endPos, land);
+}
+
+// A marble that was landed on
+function animateBumped(change, marble, done) {
+    const startPos = getMarbleVisualPosition(change.from.location, change.from.position, change.player);
+    const endPos = getMarbleVisualPosition(change.to.location, change.to.position, change.player);
+    if (change.to.location === 'start') {
+        sfx('knock');
+        rippleAt(startPos.x, startPos.y, '#ff5252', true);
+        marble.classList.add('knocked');
+    } else {
+        sfx('bump');
+    }
+    animateDirectLine(marble, startPos, endPos, () => {
+        rippleAt(endPos.x, endPos.y, change.to.location === 'start' ? '#ff5252' : getPlayerColor(change.player));
+        done();
+    });
+}
+
+// ---------- Card animations ----------
+
+const SUIT_SYMBOLS = { hearts: '♥', diamonds: '♦', clubs: '♣', spades: '♠' };
+
+// Same text the move log uses, e.g. "9♠" or "Joker"
+function cardLabel(card) {
+    return `${card.value}${SUIT_SYMBOLS[card.suit] || ''}`;
+}
+
+// Where a seat's cards come from, in board units (just off that side of the board)
+function seatEdgePoint(seat) {
+    const diff = (gameState.playerOrder.indexOf(seat) - gameState.playerOrder.indexOf(myPosition) + 4) % 4;
+    if (diff === 0) return { x: 400, y: 880, rot: 0 };
+    if (diff === 2) return { x: 400, y: -80, rot: 180 };
+    if (diff === 1) return { x: -80, y: 400, rot: 90 };
+    return { x: 880, y: 400, rot: -90 };
+}
+
+// Board units for a point on the screen
+function screenToBoard(x, y) {
+    const ctm = gameBoard.getScreenCTM();
+    if (!ctm) return null;
+    return new DOMPoint(x, y).matrixTransform(ctm.inverse());
+}
+
+// The card someone just played flies from their side to the middle of the board for everyone to see
+function showPlayedCard(seat, label, fromRect) {
+    if (!gameState || !label) return;
+    const isJoker = /joker/i.test(label);
+    const isRed = /[♥♦]/.test(label);
+    const value = label.replace(/[♥♦♣♠]/g, '');
+    const suit = (label.match(/[♥♦♣♠]/) || [''])[0];
+
+    let start = seatEdgePoint(seat);
+    if (fromRect && fromRect.width) {
+        const p = screenToBoard(fromRect.left + fromRect.width / 2, fromRect.top + fromRect.height / 2);
+        if (p) start = { x: p.x, y: p.y, rot: 0 };
+    }
+
+    const W = 70, H = 98;
+    const g = createSVGElement('g', { class: 'played-card' });
+    g.appendChild(createSVGElement('rect', {
+        x: -W / 2, y: -H / 2, width: W, height: H, rx: 8,
+        fill: '#ffffff', stroke: getPlayerColor(seat), 'stroke-width': 5
+    }));
+    const textColor = isJoker ? '#8e44ad' : (isRed ? '#e74c3c' : '#2c3e50');
+    const valueText = createSVGElement('text', {
+        x: 0, y: isJoker ? 6 : -4, 'text-anchor': 'middle',
+        'font-size': isJoker ? 19 : (value.length > 2 ? 22 : 32), 'font-weight': 'bold', fill: textColor
+    });
+    valueText.textContent = isJoker ? 'JOKER' : value;
+    g.appendChild(valueText);
+    if (suit) {
+        const suitText = createSVGElement('text', { x: 0, y: 32, 'text-anchor': 'middle', 'font-size': 28, fill: textColor });
+        suitText.textContent = suit;
+        g.appendChild(suitText);
+    }
+    animLayer.appendChild(g);
+    gameBoard.style.overflow = 'visible';
+    sfx('play');
+
+    const flyMs = 450, holdMs = 1300, fadeMs = 400;
+    const t0 = performance.now();
+    function frame(now) {
+        const t = now - t0;
+        // Rests just above the deck's card count
+        const restY = 392;
+        let x = 400, y = restY, rot = 0, scale = 1.15, opacity = 1;
+        if (t < flyMs) {
+            const p = 1 - Math.pow(1 - t / flyMs, 3);
+            x = start.x + (400 - start.x) * p;
+            y = start.y + (restY - start.y) * p;
+            rot = start.rot * (1 - p);
+            scale = 0.7 + 0.45 * p;
+        } else if (t > flyMs + holdMs) {
+            const p = Math.min((t - flyMs - holdMs) / fadeMs, 1);
+            opacity = 1 - p;
+            scale = 1.15 - 0.15 * p;
+        }
+        g.setAttribute('transform', `translate(${x}, ${y}) rotate(${rot}) scale(${scale})`);
+        g.setAttribute('opacity', opacity);
+        if (t < flyMs + holdMs + fadeMs && g.isConnected !== false) {
+            requestAnimationFrame(frame);
+        } else {
+            g.remove();
+        }
+    }
+    requestAnimationFrame(frame);
+}
+
+// After you play: the cards to the right slide over, the last spot stays empty for a moment,
+// then a new card flies from the deck into it. Only you see this.
+function animateNewCard(playedIndex, oldRects) {
+    const cards = Array.from(playerHand.children);
+    const newIndex = cards.length - 1;
+    if (newIndex < 0) return;
+
+    // Slide the cards that moved over from where they were
+    for (let i = playedIndex; i < newIndex; i++) {
+        const el = cards[i];
+        const old = oldRects[i + 1];
+        if (!el || !old) continue;
+        const dx = old.left - el.getBoundingClientRect().left;
+        if (Math.abs(dx) < 1 || !el.animate) continue;
+        el.animate([{ translate: `${dx}px 0` }, { translate: '0 0' }], { duration: 350, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+    }
+
+    dealState = { index: newIndex };
+    if (cards[newIndex]) cards[newIndex].classList.add('card-incoming');
+
+    setTimeout(() => {
+        if (!dealState || dealState.index !== newIndex) return;
+        const slot = playerHand.children[newIndex];
+        const ctm = gameBoard.getScreenCTM();
+        const reveal = () => {
+            dealState = null;
+            const el = playerHand.children[newIndex];
+            if (el) el.classList.remove('card-incoming');
+        };
+        if (!slot || !ctm || !document.body.animate) { reveal(); return; }
+
+        const deck = new DOMPoint(400, 400).matrixTransform(ctm);
+        const deckW = 80 * ctm.a, deckH = 100 * ctm.a;
+        const target = slot.getBoundingClientRect();
+        const flyer = document.createElement('div');
+        flyer.className = 'flying-card';
+        flyer.style.width = target.width + 'px';
+        flyer.style.height = target.height + 'px';
+        flyer.style.left = target.left + 'px';
+        flyer.style.top = target.top + 'px';
+        document.body.appendChild(flyer);
+        sfx('draw');
+        const sx = deck.x - (target.left + target.width / 2);
+        const sy = deck.y - (target.top + target.height / 2);
+        const s = Math.max(0.3, deckW / target.width);
+        flyer.animate([
+            { transform: `translate(${sx}px, ${sy}px) scale(${s}, ${deckH / target.height}) rotate(-8deg)` },
+            { transform: 'translate(0, 0) scale(1) rotate(0deg)' }
+        ], { duration: 480, easing: 'cubic-bezier(0.2, 0.7, 0.3, 1)' }).onfinish = () => {
+            flyer.remove();
+            reveal();
+        };
+    }, 700);
 }
 
 // ============ END ANIMATION HELPERS ============
 
 function renderBoard() {
+    // While moves are playing out, moving marbles are drawn by the animation layer
+    if (isAnimating) {
+        renderBoardWithHiddenMarbles(animationHidden);
+        return;
+    }
     const svg = gameBoard;
     svg.innerHTML = '';
     
@@ -2909,6 +3075,7 @@ function renderBoard() {
 
     drawActionableRings();
     if (window.voiceChat) window.voiceChat.decorateBoard();
+    svg.appendChild(animLayer);
 }
 
 // Render board but hide specific marbles (for animation)
@@ -3202,6 +3369,7 @@ function renderBoardWithHiddenMarbles(hiddenMarbles) {
     deckCountText.textContent = `${deckCount} cards`;
     svg.appendChild(deckCountText);
     if (window.voiceChat) window.voiceChat.decorateBoard();
+    svg.appendChild(animLayer);
 }
 
 function renderHand() {
@@ -3212,7 +3380,8 @@ function renderHand() {
 
     hand.forEach((card, index) => {
         const cardEl = document.createElement('div');
-        cardEl.className = 'card' + (selectedCard === index ? ' selected' : '') + (String(card.value).length > 2 ? ' card-long' : '');
+        cardEl.className = 'card' + (selectedCard === index ? ' selected' : '') + (String(card.value).length > 2 ? ' card-long' : '') +
+            (dealState && dealState.index === index ? ' card-incoming' : '');
         cardEl.dataset.index = index;
         
         const isRed = card.suit === 'hearts' || card.suit === 'diamonds' || card.suit === 'red';
@@ -3530,6 +3699,13 @@ function handle7CardMarbleClick(marbleOwner, marbleId) {
         awaitingDestination: true,
         awaitingSecondMarble: false
     };
+
+    // Only one thing this marble can do (all 7 spaces): just do it, like any other card.
+    // If it could also stop short (e.g. into home, with the rest going to a partner), the player chooses.
+    if (validDests.length === 1 && validDests[0].spaces === 7) {
+        onDestinationClick(validDests[0]);
+        return;
+    }
 
     document.getElementById('cardInstruction').textContent =
         `7: Tap a green space to move there (up to 7)`;

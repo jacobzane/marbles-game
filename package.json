@@ -5,7 +5,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "playtest": "cd playtest && npm install --no-audit --no-fund --silent && node playtest.js"
+    "playtest": "cd playtest && npm install --no-audit --no-fund --silent && node playtest.js",
+    "playtest:phone": "cd playtest && npm install --no-audit --no-fund --silent && node playtest.js --phone"
   },
   "dependencies": {
     "express": "^4.18.2",

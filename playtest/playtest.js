@@ -1,5 +1,6 @@
 // Play a test game on this computer: you take one seat, 3 computer players take the rest.
 // Run from the main folder with:  npm run playtest
+// To see it the size of an iPhone:  npm run playtest:phone
 // Stop with Ctrl+C.
 //
 // The computer players run in a hidden copy of Microsoft Edge or Google Chrome,
@@ -8,7 +9,7 @@
 const { spawn, exec } = require('child_process');
 const path = require('path');
 const http = require('http');
-const { chromium } = require('playwright-core');
+const { chromium, devices } = require('playwright-core');
 
 const PORT = process.env.PORT || 3000;
 const PASSWORD = 'playtest';
@@ -16,8 +17,11 @@ const URL = `http://localhost:${PORT}`;
 const BOT_NAMES = ['Bot Ann', 'Bot Ben', 'Bot Cal'];
 const ROOT = path.join(__dirname, '..');
 
+const PHONE = process.argv.includes('--phone');
+
 let server = null;
 let browser = null;
+let phoneBrowser = null;
 let stopping = false;
 
 function log(msg) { console.log(`[playtest] ${msg}`); }
@@ -25,6 +29,7 @@ function log(msg) { console.log(`[playtest] ${msg}`); }
 function stopAll(code = 0) {
   stopping = true;
   if (browser) browser.close().catch(() => {});
+  if (phoneBrowser) phoneBrowser.close().catch(() => {});
   if (server) server.kill('SIGKILL');
   setTimeout(() => process.exit(code), 300);
 }
@@ -56,12 +61,12 @@ async function startServer() {
   stopAll(1);
 }
 
-async function launchBrowser() {
+async function launchBrowser(extra = {}) {
   const tries = [];
   if (process.env.BOT_BROWSER) tries.push({ executablePath: process.env.BOT_BROWSER });
   tries.push({ channel: 'msedge' }, { channel: 'chrome' }, {});
   for (const opts of tries) {
-    try { return await chromium.launch({ headless: true, ...opts }); } catch (e) { /* try the next one */ }
+    try { return await chromium.launch({ headless: true, ...opts, ...extra }); } catch (e) { /* try the next one */ }
   }
   log('Could not find Microsoft Edge or Google Chrome for the computer players. Install one of them and try again.');
   stopAll(1);
@@ -72,6 +77,17 @@ function openForYou(url) {
   const cmd = process.platform === 'win32' ? `start "" "${url}"`
     : process.platform === 'darwin' ? `open "${url}"` : `xdg-open "${url}"`;
   exec(cmd, err => { if (err) log(`Open this in your browser: ${url}`); });
+}
+
+// A window shaped like an iPhone (same screen size, touch and phone layout), for seeing how the game looks on a phone
+async function openPhoneWindow(url) {
+  phoneBrowser = await launchBrowser({ headless: false, args: ['--window-position=80,40'] });
+  const phone = { ...devices['iPhone 15'] };
+  delete phone.defaultBrowserType;
+  const ctx = await phoneBrowser.newContext(phone);
+  const page = await ctx.newPage();
+  page.on('close', () => { if (!stopping) { log('The phone window was closed. Stopping.'); stopAll(0); } });
+  await page.goto(url);
 }
 
 // ---------- computer player ----------
@@ -171,9 +187,10 @@ async function joinYourGame(p, name) {
     p.on('dialog', d => d.dismiss());
     bots.push({ p, name });
   }
-  openForYou(`${URL}/#key=${PASSWORD}`);
+  if (PHONE) await openPhoneWindow(`${URL}/#key=${PASSWORD}`);
+  else openForYou(`${URL}/#key=${PASSWORD}`);
   console.log('');
-  console.log('  A browser tab is opening. In it:');
+  console.log(PHONE ? '  A phone-sized window is opening. In it:' : '  A browser tab is opening. In it:');
   console.log('    1. Type your name and tap "Start a new game".');
   console.log('    2. Wait a few seconds: 3 computer players will sit down.');
   console.log('    3. Tap "Start the game".');

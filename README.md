@@ -29,6 +29,8 @@ Players enter the password once; their browser remembers it and sends it wheneve
 
 `npm run playtest` starts the game on your computer, opens it in your browser and seats 3 computer players at your table. Type your name, tap **Start a new game**, wait for the bots to sit down, then tap **Start the game**. The bots need Microsoft Edge or Google Chrome installed. Press Ctrl+C in the terminal to stop.
 
+`npm run playtest:phone` does the same, but opens the game in a window the size and shape of an iPhone, to check how it looks on a phone. Closing that window stops the playtest.
+
 ## Inviting friends
 
 The host taps **Start a new game**, then **📨 Invite friends** and sends the link by text. Friends open it, type their name and are seated. The link includes the password, so they never have to type it. Only send it to people you'd give the password to.

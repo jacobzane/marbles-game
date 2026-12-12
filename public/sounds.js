@@ -77,6 +77,19 @@
             tone({ freq: 320, freqEnd: 760, type: 'sine', duration: 0.14, volume: 0.28 });
             tone({ freq: 1200, type: 'triangle', start: 0.1, duration: 0.08, volume: 0.1 });
         },
+        // A marble landing on another marble: a hard "clack" with a thump underneath
+        hit: () => {
+            noise({ duration: 0.05, volume: 0.45, freq: 3200, q: 1.2 });
+            tone({ freq: 2100, freqEnd: 1300, type: 'square', duration: 0.04, volume: 0.07 });
+            tone({ freq: 190, freqEnd: 60, type: 'sine', duration: 0.22, volume: 0.5 });
+        },
+        // A card played onto the table
+        play: () => {
+            noise({ duration: 0.12, volume: 0.13, freq: 1500, freqEnd: 4000, q: 0.9 });
+            tone({ freq: 600, type: 'triangle', start: 0.1, duration: 0.05, volume: 0.08 });
+        },
+        // Drawing a new card from the deck
+        draw: () => noise({ duration: 0.16, volume: 0.12, freq: 4000, freqEnd: 1800, q: 1.2 }),
         // An opponent's marble sent back to start
         knock: () => {
             tone({ freq: 520, freqEnd: 110, type: 'triangle', duration: 0.35, volume: 0.35 });
