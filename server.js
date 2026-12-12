@@ -7,8 +7,31 @@ const io = require('socket.io')(http, {
 });
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 
-const GAME_PASSWORD = process.env.GAME_PASSWORD || 'Berg270';
+// The game password must come from the environment; there is deliberately no default,
+// because anything written here is public in the repository.
+const GAME_PASSWORD = process.env.GAME_PASSWORD;
+if (!GAME_PASSWORD) {
+  console.error('GAME_PASSWORD is not set. Set it in the environment before starting, e.g.:');
+  console.error('  GAME_PASSWORD=your-password npm start');
+  console.error('On a host such as Render, add GAME_PASSWORD under the service\'s environment variables.');
+  process.exit(1);
+}
+
+function passwordMatches(candidate) {
+  if (typeof candidate !== 'string' || candidate.length === 0) return false;
+  // Compare hashes so the comparison takes the same time whatever the input
+  const a = crypto.createHash('sha256').update(candidate).digest();
+  const b = crypto.createHash('sha256').update(GAME_PASSWORD).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+// A browser that already knows the password sends it when it (re)connects
+io.use((socket, next) => {
+  socket.data.authed = passwordMatches(socket.handshake.auth && socket.handshake.auth.password);
+  next();
+});
 
 // File-based crash logging for diagnosing server issues
 // Uses async writes to prevent OneDrive sync locks from freezing the event loop
@@ -956,10 +979,16 @@ function startGame(gameState, startingPlayer) {
 io.on('connection', (socket) => {
   console.log('User connected:', socket.id);
 
-  // Wrap all socket event handlers in try-catch to prevent server crashes
+  // Wrap all socket event handlers in try-catch to prevent server crashes,
+  // and ignore every event except the password check until the password is given
   const origOn = socket.on.bind(socket);
+  const openEvents = new Set(['checkPassword', 'disconnect', 'disconnecting']);
   socket.on = (event, handler) => {
     origOn(event, (...args) => {
+      if (!socket.data.authed && !openEvents.has(event)) {
+        socket.emit('authRequired');
+        return;
+      }
       try {
         handler(...args);
       } catch (err) {
@@ -970,8 +999,9 @@ io.on('connection', (socket) => {
   };
 
   socket.on('checkPassword', (data) => {
-    const { password } = data;
-    if (password === GAME_PASSWORD) {
+    const password = data && data.password;
+    if (passwordMatches(password)) {
+      socket.data.authed = true;
       socket.emit('passwordCorrect');
     } else {
       socket.emit('passwordIncorrect');

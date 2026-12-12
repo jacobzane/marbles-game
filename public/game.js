@@ -1,4 +1,8 @@
-const socket = io();
+// The saved game password is sent on every (re)connect so the server knows this browser
+const PASSWORD_KEY = 'gamePassword';
+const socket = io({
+    auth: (cb) => cb({ password: localStorage.getItem(PASSWORD_KEY) || '' })
+});
 
 // Keepalive ping every 5 minutes to prevent Render free tier from spinning down
 setInterval(() => { fetch('/health').catch(() => {}); }, 5 * 60 * 1000);
@@ -167,12 +171,14 @@ if (rulesToggle && rulesPanelContent) {
 }
 
 // Password submission
+let pendingPassword = null;
 passwordSubmitBtn.addEventListener('click', () => {
     const password = gamePasswordInput.value.trim();
     if (!password) {
         passwordError.textContent = 'Please enter a password';
         return;
     }
+    pendingPassword = password;
     socket.emit('checkPassword', { password });
 });
 
@@ -184,9 +190,27 @@ gamePasswordInput.addEventListener('keypress', (e) => {
 
 // Socket event listeners
 socket.on('passwordCorrect', () => {
-    localStorage.setItem('gameAuthenticated', 'true');
+    if (pendingPassword) localStorage.setItem(PASSWORD_KEY, pendingPassword);
+    pendingPassword = null;
+    localStorage.removeItem('gameAuthenticated'); // flag used by older versions
+    if (currentTableId && myPlayerName && myPosition) {
+        isReconnecting = true;
+        showDisconnectOverlay();
+        socket.emit('joinTable', { tableId: currentTableId, playerName: myPlayerName, position: myPosition });
+        return;
+    }
     showScreen('tableLobbyScreen');
     socket.emit('getTables');
+});
+
+// The server didn't accept this browser's saved password (missing, or the password was changed)
+socket.on('authRequired', () => {
+    localStorage.removeItem(PASSWORD_KEY);
+    localStorage.removeItem('gameAuthenticated');
+    isReconnecting = false;
+    hideDisconnectOverlay();
+    showScreen('passwordScreen');
+    passwordError.textContent = currentTableId ? 'Enter the password to rejoin your game' : '';
 });
 
 socket.on('passwordIncorrect', () => {
@@ -3672,12 +3696,12 @@ gameBoard.addEventListener('click', (e) => {
 
 // Check if already authenticated on page load
 window.addEventListener('load', () => {
-    if (restoringSession) {
+    if (restoringSession && localStorage.getItem(PASSWORD_KEY)) {
         // Rejoining a saved seat; joinSuccess/joinError decides which screen to show
         if (!gameState) showDisconnectOverlay();
         return;
     }
-    if (localStorage.getItem('gameAuthenticated') === 'true') {
+    if (localStorage.getItem(PASSWORD_KEY)) {
         showScreen('tableLobbyScreen');
         socket.emit('getTables');
     }
