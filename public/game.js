@@ -19,6 +19,46 @@ let homeChoiceState = null;
 // Disconnect/reconnect state
 let isReconnecting = false;
 
+// ---- Saved seat ----
+// Phones reload pages and throw away background tabs. Remembering the table and seat
+// lets the page rejoin the same seat automatically (the server allows this for the same name).
+const SESSION_KEY = 'marblesSession';
+const SESSION_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+
+function saveSession() {
+    if (!currentTableId || !myPlayerName || !myPosition) return;
+    localStorage.setItem(SESSION_KEY, JSON.stringify({
+        tableId: currentTableId,
+        name: myPlayerName,
+        position: myPosition,
+        savedAt: Date.now()
+    }));
+}
+
+function clearSavedSession() {
+    localStorage.removeItem(SESSION_KEY);
+}
+
+function restoreSession() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(SESSION_KEY));
+        if (!saved || !saved.tableId || Date.now() - saved.savedAt > SESSION_MAX_AGE_MS) {
+            clearSavedSession();
+            return false;
+        }
+        // The 'connect' handler below re-joins whenever these are set
+        currentTableId = saved.tableId;
+        myPlayerName = saved.name;
+        myPosition = saved.position;
+        return true;
+    } catch (err) {
+        clearSavedSession();
+        return false;
+    }
+}
+
+const restoringSession = restoreSession();
+
 function showDisconnectOverlay() {
     const overlay = document.getElementById('disconnectOverlay');
     if (overlay) overlay.classList.add('active');
@@ -159,6 +199,7 @@ socket.on('joinSuccess', (data) => {
     gameState = data.gameState;
     currentTableId = data.gameState.id;
     myPlayerName = gameState.players[data.position].name;
+    saveSession();
 
     // Clear reconnection state
     if (isReconnecting) {
@@ -197,6 +238,7 @@ socket.on('joinError', (message) => {
         // Auto-rejoin failed (server probably restarted and lost state)
         console.log('[RECONNECT] Failed to rejoin - clearing stale session');
         isReconnecting = false;
+        clearSavedSession();
         currentTableId = null;
         myPosition = null;
         myPlayerName = null;
@@ -403,6 +445,7 @@ socket.on('tableListUpdated', () => {
 
 socket.on('tableClosed', () => {
     showNotification('The host closed the table.', 'warning');
+    clearSavedSession();
     currentTableId = null;
     myPosition = null;
     gameState = null;
@@ -562,6 +605,7 @@ const leaveTableBtn = document.getElementById('leaveTableBtn');
 if (leaveTableBtn) {
     leaveTableBtn.addEventListener('click', () => {
         socket.emit('leaveTable');
+        clearSavedSession();
         currentTableId = null;
         myPosition = null;
         gameState = null;
@@ -603,6 +647,7 @@ if (restartGameBtn) {
 if (closeTableBtn) {
     closeTableBtn.addEventListener('click', () => {
         socket.emit('hostCloseTable');
+        clearSavedSession();
         currentTableId = null;
         myPosition = null;
         gameState = null;
@@ -654,7 +699,34 @@ beginGameBtn.addEventListener('click', () => {
 function showScreen(screenId) {
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
     document.getElementById(screenId).classList.add('active');
+    updateWakeLock();
 }
+
+// ---- Keep the screen on during a game (phones dim and lock after ~30s otherwise) ----
+let wakeLock = null;
+
+async function updateWakeLock() {
+    const inGame = gameScreen.classList.contains('active') && document.visibilityState === 'visible';
+    if (inGame && !wakeLock && 'wakeLock' in navigator) {
+        try {
+            wakeLock = await navigator.wakeLock.request('screen');
+            wakeLock.addEventListener('release', () => { wakeLock = null; });
+        } catch (err) {
+            // Not allowed right now (e.g. low battery mode); the game works without it
+        }
+    } else if (!inGame && wakeLock) {
+        wakeLock.release().catch(() => {});
+        wakeLock = null;
+    }
+}
+
+// Coming back to the app: reconnect straight away rather than waiting for the retry timer
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !socket.connected) {
+        socket.connect();
+    }
+    updateWakeLock();
+});
 
 function updateSeatIndicator() {
     const seatIndicator = document.getElementById('seatIndicator');
@@ -3600,6 +3672,11 @@ gameBoard.addEventListener('click', (e) => {
 
 // Check if already authenticated on page load
 window.addEventListener('load', () => {
+    if (restoringSession) {
+        // Rejoining a saved seat; joinSuccess/joinError decides which screen to show
+        if (!gameState) showDisconnectOverlay();
+        return;
+    }
     if (localStorage.getItem('gameAuthenticated') === 'true') {
         showScreen('tableLobbyScreen');
         socket.emit('getTables');

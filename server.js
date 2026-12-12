@@ -27,6 +27,11 @@ app.get('/health', (req, res) => {
   res.status(200).json({ status: 'ok', tables: Object.keys(tables).length });
 });
 
+// Phones drop their connection when the screen locks or the player switches apps.
+// A disconnected player keeps their turn this long before it is auto-skipped.
+const TURN_DISCONNECT_GRACE_MS = 45000;
+const turnSkipTimers = {};  // Map of tableId -> timeout for a pending auto-skip check
+
 // Multi-table support
 let tables = {};  // Map of tableId -> gameState
 let playerToTable = {};  // Map of socketId -> tableId
@@ -1089,6 +1094,7 @@ io.on('connection', (socket) => {
         existingPlayer.socketId = socket.id;
         existingPlayer.name = playerName;
         existingPlayer.disconnected = false;
+        existingPlayer.disconnectedAt = null;
         playerToTable[socket.id] = tableId;
         socket.join(tableId);
 
@@ -1587,6 +1593,7 @@ io.on('connection', (socket) => {
       const playerName = gameState.players[position].name;
 
       gameState.players[position].disconnected = true;
+      gameState.players[position].disconnectedAt = Date.now();
 
       console.log(`[DISCONNECT] ${playerName} at ${position} disconnected from table ${tableId}`);
 
@@ -1619,25 +1626,12 @@ io.on('connection', (socket) => {
             }
           }, 30000);
         } else {
-          // During active game: if it's their turn, auto-skip ONLY this player
-          // Don't call skipDisconnectedPlayers here - if multiple players disconnect
-          // simultaneously, each disconnect handler handles its own player.
-          // skipDisconnectedPlayers is called in nextTurn() for normal play flow.
+          // During active game: if it's their turn, give them a grace period to come back
+          // (phones disconnect whenever the screen locks) before auto-skipping their turn.
           const currentPlayer = gameState.playerOrder[gameState.currentPlayerIndex];
           if (currentPlayer === position) {
-            console.log(`[DISCONNECT] ${playerName} disconnected on their turn, auto-skipping`);
-            const player = gameState.players[position];
-            if (player.hand.length > 0) {
-              const card = player.hand.splice(0, 1)[0];
-              player.discardPile.push(card);
-              addMoveToLog(gameState, position, card, 'discarded', []);
-              dealCards(gameState, position, 1);
-            }
-            gameState.pendingSplitMove = null;
-            gameState.currentPlayerIndex = (gameState.currentPlayerIndex + 1) % 4;
-            const nextPlayer = gameState.playerOrder[gameState.currentPlayerIndex];
-            console.log(`[DISCONNECT] Turn advanced to ${nextPlayer} (${gameState.players[nextPlayer]?.name})`);
-            io.to(tableId).emit('gameStateUpdate', gameState);
+            console.log(`[DISCONNECT] ${playerName} disconnected on their turn, skipping in ${TURN_DISCONNECT_GRACE_MS / 1000}s unless they return`);
+            scheduleTurnSkipCheck(gameState, TURN_DISCONNECT_GRACE_MS);
           }
         }
       } catch (err) {
@@ -2074,6 +2068,13 @@ function skipDisconnectedPlayers(gameState) {
     const existingSocket = io.sockets.sockets.get(player.socketId);
     if (existingSocket) break; // Socket is alive, don't skip
 
+    // Recently disconnected: wait out the grace period, then check again
+    const disconnectedFor = Date.now() - (player.disconnectedAt || 0);
+    if (disconnectedFor < TURN_DISCONNECT_GRACE_MS) {
+      scheduleTurnSkipCheck(gameState, TURN_DISCONNECT_GRACE_MS - disconnectedFor);
+      break;
+    }
+
     console.log(`[TURN-SKIP] Auto-skipping disconnected player ${currentPlayer} (${player.name})`);
 
     // Auto-discard their first card
@@ -2089,6 +2090,26 @@ function skipDisconnectedPlayers(gameState) {
     const nextPlayer = gameState.playerOrder[gameState.currentPlayerIndex];
     console.log(`[TURN-SKIP] Advanced to ${nextPlayer}`);
   }
+}
+
+// After a delay, skip the current player's turn if they are still disconnected.
+function scheduleTurnSkipCheck(gameState, delayMs) {
+  const tableId = gameState.id;
+  if (turnSkipTimers[tableId]) clearTimeout(turnSkipTimers[tableId]);
+  turnSkipTimers[tableId] = setTimeout(() => {
+    delete turnSkipTimers[tableId];
+    try {
+      const current = tables[tableId];
+      if (!current || current !== gameState || !current.gameStarted) return;
+      const before = current.currentPlayerIndex;
+      skipDisconnectedPlayers(current);
+      if (current.currentPlayerIndex !== before) {
+        io.to(tableId).emit('gameStateUpdate', current);
+      }
+    } catch (err) {
+      logError('turn-skip-timer', err);
+    }
+  }, delayMs + 50);
 }
 
 function logTurnState(gameState, context) {
