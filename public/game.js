@@ -2646,6 +2646,8 @@ function renderBoard() {
             }
 
             const nameLabel = createSVGElement('text', {
+                'data-seat': pos,
+                class: 'seat-name',
                 x: labelX,
                 y: labelY,
                 'text-anchor': 'middle',
@@ -2717,6 +2719,7 @@ function renderBoard() {
     svg.appendChild(deckCountText);
 
     drawActionableRings();
+    if (window.voiceChat) window.voiceChat.decorateBoard();
 }
 
 // Render board but hide specific marbles (for animation)
@@ -2940,6 +2943,8 @@ function renderBoardWithHiddenMarbles(hiddenMarbles) {
             }
 
             const nameLabel = createSVGElement('text', {
+                'data-seat': pos,
+                class: 'seat-name',
                 x: labelX,
                 y: labelY,
                 'text-anchor': 'middle',
@@ -3006,6 +3011,7 @@ function renderBoardWithHiddenMarbles(hiddenMarbles) {
     });
     deckCountText.textContent = `${deckCount} cards`;
     svg.appendChild(deckCountText);
+    if (window.voiceChat) window.voiceChat.decorateBoard();
 }
 
 function renderHand() {

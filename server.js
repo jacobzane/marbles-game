@@ -55,6 +55,35 @@ app.get('/health', (req, res) => {
 const TURN_DISCONNECT_GRACE_MS = 45000;
 const turnSkipTimers = {};  // Map of tableId -> timeout for a pending auto-skip check
 
+// ============ VOICE CHAT CONFIG ============
+// Voice audio goes directly between the players' browsers (WebRTC). The server only passes
+// connection details between them. Phones on cell networks often can't connect directly, so
+// a TURN relay server can be configured with environment variables:
+//   TURN_URLS        comma-separated, e.g. "turn:turn.example.com:3478,turns:turn.example.com:5349"
+//   TURN_USERNAME + TURN_CREDENTIAL    for a relay with a fixed login, or
+//   TURN_SECRET                        for a relay using time-limited logins (coturn's use-auth-secret)
+//   STUN_URLS        optional, defaults to Google's public STUN server
+const STUN_URLS = (process.env.STUN_URLS || 'stun:stun.l.google.com:19302').split(',').map(u => u.trim()).filter(Boolean);
+const TURN_URLS = (process.env.TURN_URLS || '').split(',').map(u => u.trim()).filter(Boolean);
+
+function getIceServers(position) {
+  const servers = [{ urls: STUN_URLS }];
+  if (TURN_URLS.length > 0) {
+    if (process.env.TURN_SECRET) {
+      // Time-limited login valid for 12 hours (TURN REST API scheme)
+      const username = `${Math.floor(Date.now() / 1000) + 12 * 3600}:${position}`;
+      const credential = crypto.createHmac('sha1', process.env.TURN_SECRET).update(username).digest('base64');
+      servers.push({ urls: TURN_URLS, username, credential });
+    } else {
+      servers.push({ urls: TURN_URLS, username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL });
+    }
+  }
+  return servers;
+}
+
+// tableId -> { position -> { socketId, muted } } for players currently in voice chat
+const voiceMembers = {};
+
 // Multi-table support
 let tables = {};  // Map of tableId -> gameState
 let playerToTable = {};  // Map of socketId -> tableId
@@ -1006,6 +1035,76 @@ io.on('connection', (socket) => {
     } else {
       socket.emit('passwordIncorrect');
     }
+  });
+
+  // ============ VOICE CHAT (signaling only) ============
+  // Registered before the table handlers so these run while the seat mapping still exists.
+
+  function voiceSeat() {
+    const tableId = playerToTable[socket.id];
+    const position = tableId ? getPositionForSocket(socket.id) : null;
+    return position ? { tableId, position } : null;
+  }
+
+  function voiceLeave(reason) {
+    for (const tableId of Object.keys(voiceMembers)) {
+      const members = voiceMembers[tableId];
+      for (const position of Object.keys(members)) {
+        if (members[position].socketId !== socket.id) continue;
+        delete members[position];
+        io.to(tableId).emit('voicePeerLeft', { position });
+        console.log(`[VOICE] ${position} left voice at ${tableId} (${reason})`);
+      }
+      if (Object.keys(members).length === 0) delete voiceMembers[tableId];
+    }
+  }
+
+  socket.on('voiceJoin', () => {
+    const seat = voiceSeat();
+    if (!seat) return;
+    voiceLeave('rejoin');
+    const members = voiceMembers[seat.tableId] || (voiceMembers[seat.tableId] = {});
+    const peers = Object.keys(members).map(position => ({ position, muted: members[position].muted }));
+    members[seat.position] = { socketId: socket.id, muted: false };
+    // The newcomer calls everyone already in voice; they answer
+    socket.emit('voiceWelcome', { position: seat.position, peers, iceServers: getIceServers(seat.position) });
+    socket.to(seat.tableId).emit('voicePeerJoined', { position: seat.position });
+    console.log(`[VOICE] ${seat.position} joined voice at ${seat.tableId} (${peers.length} already in)`);
+  });
+
+  socket.on('voiceSignal', (data) => {
+    const seat = voiceSeat();
+    if (!seat || !data || typeof data.to !== 'string') return;
+    const members = voiceMembers[seat.tableId];
+    if (!members || !members[seat.position] || members[seat.position].socketId !== socket.id) return;
+    const target = members[data.to];
+    if (!target) return;
+    io.to(target.socketId).emit('voiceSignal', { from: seat.position, description: data.description, candidate: data.candidate });
+  });
+
+  socket.on('voiceMute', (data) => {
+    const seat = voiceSeat();
+    if (!seat) return;
+    const member = voiceMembers[seat.tableId] && voiceMembers[seat.tableId][seat.position];
+    if (!member || member.socketId !== socket.id) return;
+    member.muted = !!(data && data.muted);
+    io.to(seat.tableId).emit('voiceState', { position: seat.position, muted: member.muted });
+  });
+
+  // Who is in voice at my table (so players not yet in voice can see who is)
+  socket.on('voiceRosterRequest', () => {
+    const seat = voiceSeat();
+    if (!seat) return;
+    const members = voiceMembers[seat.tableId] || {};
+    socket.emit('voiceRoster', { members: Object.keys(members).map(position => ({ position, muted: members[position].muted })) });
+  });
+
+  socket.on('voiceLeave', () => voiceLeave('left'));
+  socket.on('leaveTable', () => voiceLeave('left table'));
+  socket.on('disconnect', () => voiceLeave('disconnected'));
+  socket.on('hostCloseTable', () => {
+    const seat = voiceSeat();
+    if (seat && seat.position === 'Seat1') delete voiceMembers[seat.tableId];
   });
 
   // ============ TABLE MANAGEMENT ============

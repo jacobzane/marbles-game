@@ -24,3 +24,13 @@ GAME_PASSWORD=choose-a-password npm start
 Then open http://localhost:3000. On a host such as Render, set `GAME_PASSWORD` in the service's environment settings.
 
 Players enter the password once; their browser remembers it and sends it whenever it reconnects. Changing the password asks everyone for the new one.
+
+## Voice chat
+
+Players at a table can tap **🎧 Voice** to talk to each other. Audio goes directly between the players' browsers (WebRTC); the game server only passes connection details along, so voice adds almost no load to it.
+
+- The microphone only works on a secure (`https://`) page, or on `localhost` when testing.
+- On Wi-Fi, players usually connect directly. Phones on cell networks often can't, and need a relay (TURN) server. Without one, some players may hear no one. Configure one with environment variables:
+  - `TURN_URLS`: comma-separated, e.g. `turn:turn.example.com:3478,turns:turn.example.com:5349`
+  - `TURN_USERNAME` and `TURN_CREDENTIAL` for a relay with a fixed login, **or** `TURN_SECRET` for a relay using time-limited logins (coturn's `use-auth-secret`)
+  - `STUN_URLS` (optional): defaults to Google's public STUN server
