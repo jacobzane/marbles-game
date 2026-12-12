@@ -374,7 +374,7 @@ socket.on('gameWon', (data) => {
 });
 
 socket.on('error', (message) => {
-    alert(message);
+    showToast(message);
     // Don't clear split state on error - let user try again
     renderGame();
 });
@@ -2310,10 +2310,12 @@ function renderBoard() {
         
         if (isValidDest) {
             circle.style.cursor = 'pointer';
+            circle.setAttribute('data-tap-dest', '1');
             const destData = validDestinations.find(d => d.type === 'track' && d.position === i);
             circle.addEventListener('click', () => onDestinationClick(destData));
         } else if (isHomeChoiceDest) {
             circle.style.cursor = 'pointer';
+            circle.setAttribute('data-tap-dest', '1');
             circle.addEventListener('click', () => onHomeChoiceClick(false));
         }
         
@@ -2327,7 +2329,9 @@ function renderBoard() {
                 r: marbleRadius + 8,
                 fill: 'transparent',
                 class: 'marble-hit-area',
-                style: 'cursor: pointer;'
+                style: 'cursor: pointer;',
+                'data-owner': marbleData.player,
+                'data-marble': marbleData.marbleId
             });
             hitArea.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -2405,7 +2409,9 @@ function renderBoard() {
                     r: marbleRadius + 8,
                     fill: 'transparent',
                     class: 'marble-hit-area',
-                    style: 'cursor: pointer;'
+                    style: 'cursor: pointer;',
+                    'data-owner': pos,
+                    'data-marble': `marble${i}`
                 });
                 hitArea.addEventListener('click', () => onMarbleClick(pos, `marble${i}`));
                 svg.appendChild(hitArea);
@@ -2460,10 +2466,12 @@ function renderBoard() {
             
             if (isValidHomeDest) {
                 homeCircle.style.cursor = 'pointer';
+                homeCircle.setAttribute('data-tap-dest', '1');
                 const destData = validDestinations.find(d => d.type === 'home' && d.homeIndex === i && d.marbleOwner === pos);
                 homeCircle.addEventListener('click', () => onDestinationClick(destData));
             } else if (isHomeChoiceHome) {
                 homeCircle.style.cursor = 'pointer';
+                homeCircle.setAttribute('data-tap-dest', '1');
                 homeCircle.addEventListener('click', () => onHomeChoiceClick(true));
             }
             
@@ -2480,7 +2488,9 @@ function renderBoard() {
                         r: marbleRadius + 8,
                         fill: 'transparent',
                         class: 'marble-hit-area',
-                        style: 'cursor: pointer;'
+                        style: 'cursor: pointer;',
+                        'data-owner': pos,
+                        'data-marble': marbleId
                     });
                     hitArea.addEventListener('click', () => onMarbleClick(pos, marbleId));
                     svg.appendChild(hitArea);
@@ -2610,6 +2620,7 @@ function renderBoard() {
     deckCountText.textContent = `${deckCount} cards`;
     svg.appendChild(deckCountText);
 
+    drawActionableRings();
 }
 
 // Render board but hide specific marbles (for animation)
@@ -2984,12 +2995,12 @@ function onCardClick(cardIndex) {
 
     if (!isMyTurn) {
         console.log(`[CLIENT onCardClick] REJECTED - Not my turn. I am ${myPosition}, but current is ${currentPlayer}`);
-        alert("It's not your turn!");
+        showToast("It's not your turn!");
         return;
     }
 
     if (splitMoveState && splitMoveState.awaitingSecondMarble) {
-        alert("Complete your current move first!");
+        showToast("Complete your current move first!");
         return;
     }
     
@@ -3035,7 +3046,7 @@ function onMarbleClick(marbleOwner, marbleId) {
     if (isAnimating) return;
 
     if (selectedCard === null && !splitMoveState?.awaitingSecondMarble) {
-        alert('Select a card first!');
+        showToast('Select a card first!');
         return;
     }
 
@@ -3085,7 +3096,7 @@ function onMarbleClick(marbleOwner, marbleId) {
         if (selectedMarbles.length === 0) {
             // Selecting source marble - must be able to control it
             if (!canControlMarble(marbleOwner)) {
-                alert('You cannot move that marble');
+                showToast('You cannot move that marble');
                 return;
             }
             selectedMarbles.push({ player: marbleOwner, marbleId });
@@ -3096,12 +3107,12 @@ function onMarbleClick(marbleOwner, marbleId) {
             // Bug 2 Fix: Selecting target marble - can be ANY other player's marble
             const source = selectedMarbles[0];
             if (marbleOwner === source.player) {
-                alert('Cannot joker onto your own marble');
+                showToast('Cannot joker onto your own marble');
                 return;
             }
             const targetMarble = gameState.players[marbleOwner].marbles[marbleId];
             if (targetMarble.location !== 'track') {
-                alert('Target marble must be on the track');
+                showToast('Target marble must be on the track');
                 return;
             }
             playCard({
@@ -3115,7 +3126,7 @@ function onMarbleClick(marbleOwner, marbleId) {
     }
 
     if (!canControlMarble(marbleOwner)) {
-        alert('You cannot move that marble');
+        showToast('You cannot move that marble');
         return;
     }
     
@@ -3166,14 +3177,14 @@ function onMarbleClick(marbleOwner, marbleId) {
 
 function handle7CardMarbleClick(marbleOwner, marbleId) {
     if (!canControlMarble(marbleOwner)) {
-        alert('You cannot move that marble');
+        showToast('You cannot move that marble');
         return;
     }
 
     const marble = gameState.players[marbleOwner].marbles[marbleId];
 
     if (marble.location !== 'track' && marble.location !== 'home') {
-        alert('Marble must be on track or in home to move');
+        showToast('Marble must be on track or in home to move');
         return;
     }
 
@@ -3211,14 +3222,14 @@ function handle7CardMarbleClick(marbleOwner, marbleId) {
 
 function handle9CardMarbleClick(marbleOwner, marbleId) {
     if (!canControlMarble(marbleOwner)) {
-        alert('You cannot move that marble');
+        showToast('You cannot move that marble');
         return;
     }
 
     const marble = gameState.players[marbleOwner].marbles[marbleId];
 
     if (marble.location !== 'track' && marble.location !== 'home') {
-        alert('First marble must be on track or in home to move forward');
+        showToast('First marble must be on track or in home to move forward');
         return;
     }
 
@@ -3250,13 +3261,13 @@ function handle9CardMarbleClick(marbleOwner, marbleId) {
 
 function handleSplitSecondMarble(marbleOwner, marbleId) {
     if (!canControlMarble(marbleOwner)) {
-        alert('You cannot move that marble');
+        showToast('You cannot move that marble');
         return;
     }
     
     // Can't use the same marble
     if (marbleOwner === splitMoveState.firstMarbleOwner && marbleId === splitMoveState.firstMarbleId) {
-        alert('Must use a DIFFERENT marble');
+        showToast('Must use a DIFFERENT marble');
         return;
     }
     
@@ -3264,7 +3275,7 @@ function handleSplitSecondMarble(marbleOwner, marbleId) {
     
     if (splitMoveState.cardType === 7) {
         if (marble.location !== 'track' && marble.location !== 'home') {
-            alert('Marble must be on track or in home');
+            showToast('Marble must be on track or in home');
             return;
         }
         
@@ -3272,7 +3283,7 @@ function handleSplitSecondMarble(marbleOwner, marbleId) {
         const exactDest = validDests.find(d => d.spaces === splitMoveState.remainingSpaces);
         
         if (!exactDest) {
-            alert(`Cannot move this marble ${splitMoveState.remainingSpaces} spaces forward`);
+            showToast(`Cannot move this marble ${splitMoveState.remainingSpaces} spaces forward`);
             return;
         }
         
@@ -3300,7 +3311,7 @@ function handleSplitSecondMarble(marbleOwner, marbleId) {
         });
     } else {
         if (marble.location !== 'track') {
-            alert('Second marble must be on track to move backward');
+            showToast('Second marble must be on track to move backward');
             return;
         }
         
@@ -3441,6 +3452,152 @@ function getCardValue(card) {
     return parseInt(card.value);
 }
 
+// ============ TOUCH ASSIST ============
+// On a phone the board is small (spaces are ~18px apart), so taps often miss.
+// Marbles that can legally move with the selected card get a gold ring, and a tap that
+// misses (or lands on a marble you can't move) goes to the nearest legal marble or
+// highlighted space within reach.
+
+const TAP_REACH_PX = 30; // how far from a target (in screen pixels) a tap still counts
+
+function isMyTurnNow() {
+    return !!gameState && gameState.playerOrder[gameState.currentPlayerIndex] === myPosition;
+}
+
+// Mirrors the checks in onMarbleClick: false means tapping this marble can only show an error
+function isMarbleTappable(owner, marbleId) {
+    if (!gameState || isAnimating || !isMyTurnNow()) return false;
+    const marble = gameState.players[owner] && gameState.players[owner].marbles[marbleId];
+    if (!marble) return false;
+
+    if (splitMoveState) {
+        if (splitMoveState.awaitingSecondMarble) {
+            if (!canControlMarble(owner)) return false;
+            if (owner === splitMoveState.firstMarbleOwner && marbleId === splitMoveState.firstMarbleId) return false;
+            if (splitMoveState.cardType === 7) return marble.location === 'track' || marble.location === 'home';
+            return marble.location === 'track';
+        }
+        return false; // choosing a destination: the highlighted spaces are the targets
+    }
+    if (homeChoiceState || selectedCard === null) return false;
+
+    const card = gameState.players[myPosition].hand[selectedCard];
+    if (!card) return false;
+    const value = getCardValue(card);
+
+    if (value === 'joker') {
+        if (selectedMarbles.length === 0) return canControlMarble(owner);
+        return owner !== selectedMarbles[0].player && marble.location === 'track';
+    }
+    if (!canControlMarble(owner)) return false;
+    if (value === 'face' || value === 1) return true;
+    return marble.location === 'track' || marble.location === 'home';
+}
+
+function hasMoveOfExactly(owner, marbleId, spaces, direction) {
+    return getValidDestinations(owner, marbleId, spaces, direction).some(d => d.spaces === spaces);
+}
+
+// Whether this marble has a legal move right now (uses the same rules as the move highlighting)
+function marbleHasLegalMove(owner, marbleId) {
+    if (!isMarbleTappable(owner, marbleId)) return false;
+    const marble = gameState.players[owner].marbles[marbleId];
+
+    if (splitMoveState && splitMoveState.awaitingSecondMarble) {
+        const remaining = splitMoveState.remainingSpaces;
+        return hasMoveOfExactly(owner, marbleId, remaining, splitMoveState.cardType === 7 ? 'forward' : 'backward');
+    }
+
+    const value = getCardValue(gameState.players[myPosition].hand[selectedCard]);
+
+    if (value === 'joker') return true;
+
+    if (marble.location === 'start') {
+        if (value !== 'face' && value !== 1) return false;
+        const occupant = getMarbleOnTrack(gameState.board[owner].trackEntry);
+        return !occupant || occupant.player !== owner;
+    }
+
+    if (value === 7) {
+        const dests = getValidDestinations(owner, marbleId, 7, 'forward');
+        if (countMoveableMarbles().count === 1) return dests.some(d => d.spaces === 7);
+        return dests.some(d => canComplete7CardSplit(owner, marbleId, d.spaces));
+    }
+    if (value === 9) {
+        if (!canPlay9Card()) return false;
+        return getValidDestinations(owner, marbleId, 8, 'forward').some(d => canComplete9CardSplit(owner, marbleId, d.spaces));
+    }
+    if (value === 8) return hasMoveOfExactly(owner, marbleId, 8, 'backward');
+    const spaces = value === 'face' ? 10 : value;
+    return hasMoveOfExactly(owner, marbleId, spaces, 'forward');
+}
+
+function safeHasLegalMove(owner, marbleId) {
+    try {
+        return marbleHasLegalMove(owner, marbleId);
+    } catch (err) {
+        console.warn('[TOUCH] legal-move check failed', err);
+        return false;
+    }
+}
+
+// Gold rings around the marbles you can move (drawn at the end of renderBoard)
+function drawActionableRings() {
+    const svg = gameBoard;
+    svg.querySelectorAll('.marble-hit-area').forEach(hit => {
+        if (!safeHasLegalMove(hit.dataset.owner, hit.dataset.marble)) return;
+        svg.appendChild(createSVGElement('circle', {
+            cx: hit.getAttribute('cx'),
+            cy: hit.getAttribute('cy'),
+            r: 19,
+            class: 'actionable-ring'
+        }));
+    });
+}
+
+function getTapTargets() {
+    const dests = Array.from(gameBoard.querySelectorAll('[data-tap-dest]'));
+    if (dests.length > 0) return dests;
+    return Array.from(gameBoard.querySelectorAll('.marble-hit-area'))
+        .filter(hit => safeHasLegalMove(hit.dataset.owner, hit.dataset.marble));
+}
+
+// Runs before the board's own click handlers (capture phase)
+gameBoard.addEventListener('click', (e) => {
+    if (!e.isTrusted || !gameState || !gameState.gameStarted) return;
+
+    // A direct hit on something that can act is left alone
+    const direct = e.target;
+    if (direct.hasAttribute && direct.hasAttribute('data-tap-dest')) return;
+    if (direct.classList && direct.classList.contains('marble-hit-area') &&
+        isMarbleTappable(direct.dataset.owner, direct.dataset.marble)) return;
+
+    const targets = getTapTargets();
+    if (targets.length === 0) return;
+
+    const ctm = gameBoard.getScreenCTM();
+    if (!ctm) return;
+    const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+    const reach = Math.max(20, TAP_REACH_PX / ctm.a); // in board units
+
+    let best = null;
+    let bestDist = Infinity;
+    for (const t of targets) {
+        const dx = parseFloat(t.getAttribute('cx')) - pt.x;
+        const dy = parseFloat(t.getAttribute('cy')) - pt.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < bestDist) {
+            bestDist = dist;
+            best = t;
+        }
+    }
+    if (!best || bestDist > reach) return;
+
+    e.stopPropagation();
+    e.preventDefault();
+    best.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+}, true);
+
 // Check if already authenticated on page load
 window.addEventListener('load', () => {
     if (localStorage.getItem('gameAuthenticated') === 'true') {
@@ -3449,8 +3606,13 @@ window.addEventListener('load', () => {
     }
 });
 
+// Short warning toast (replaces blocking alert() popups, which are clumsy on phones)
+function showToast(message) {
+    showNotification(message, 'warning', 2500);
+}
+
 // Notification System
-function showNotification(message, type = 'info') {
+function showNotification(message, type = 'info', durationMs = 5000) {
     // Remove existing notification if any
     const existing = document.querySelector('.game-notification');
     if (existing) {
@@ -3462,9 +3624,9 @@ function showNotification(message, type = 'info') {
     notification.textContent = message;
     document.body.appendChild(notification);
 
-    // Auto-remove after 5 seconds
+    // Auto-remove after the given time (default 5 seconds)
     setTimeout(() => {
         notification.classList.add('fade-out');
         setTimeout(() => notification.remove(), 500);
-    }, 5000);
+    }, durationMs);
 }
