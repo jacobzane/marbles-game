@@ -1,0 +1,11 @@
+{
+  "name": "marbles-playtest",
+  "private": true,
+  "description": "Play a game against 3 computer players on this computer",
+  "scripts": {
+    "start": "node playtest.js"
+  },
+  "dependencies": {
+    "playwright-core": "^1.48.0"
+  }
+}

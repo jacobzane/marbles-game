@@ -25,6 +25,10 @@ Then open http://localhost:3000. On a host such as Render, set `GAME_PASSWORD` i
 
 Players enter the password once; their browser remembers it and sends it whenever it reconnects. Changing the password asks everyone for the new one.
 
+## Playtesting alone
+
+`npm run playtest` starts the game on your computer, opens it in your browser and seats 3 computer players at your table. Type your name, tap **Start a new game**, wait for the bots to sit down, then tap **Start the game**. The bots need Microsoft Edge or Google Chrome installed. Press Ctrl+C in the terminal to stop.
+
 ## Inviting friends
 
 The host taps **Start a new game**, then **📨 Invite friends** and sends the link by text. Friends open it, type their name and are seated. The link includes the password, so they never have to type it. Only send it to people you'd give the password to.

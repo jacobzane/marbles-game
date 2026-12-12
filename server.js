@@ -2416,10 +2416,12 @@ process.on('exit', (code) => {
 
 process.on('SIGTERM', () => {
   logError('process:SIGTERM', new Error('Received SIGTERM signal'));
+  process.exit(0);
 });
 
 process.on('SIGINT', () => {
   logError('process:SIGINT', new Error('Received SIGINT signal'));
+  process.exit(0);
 });
 
 // Heartbeat - log every 60s so we can see when the server was last alive
