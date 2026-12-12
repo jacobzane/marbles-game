@@ -1562,7 +1562,8 @@ io.on('connection', (socket) => {
             const name1 = gameState.players[position].name;
             const name2 = gameState.players[teammate].name;
             io.to(gameState.id).emit('gameWon', {
-              winner: `${name1} and ${name2}`
+              winner: `${name1} and ${name2}`,
+            seats: [position, teammate]
             });
             return;
           }
@@ -1658,7 +1659,8 @@ io.on('connection', (socket) => {
           const name1 = gameState.players[position].name;
           const name2 = gameState.players[teammate].name;
           io.to(gameState.id).emit('gameWon', {
-            winner: `${name1} and ${name2}`
+            winner: `${name1} and ${name2}`,
+            seats: [position, teammate]
           });
           return;
         }
@@ -1716,7 +1718,8 @@ io.on('connection', (socket) => {
           const name1 = gameState.players[position].name;
           const name2 = gameState.players[teammate].name;
           io.to(gameState.id).emit('gameWon', {
-            winner: `${name1} and ${name2}`
+            winner: `${name1} and ${name2}`,
+            seats: [position, teammate]
           });
           return;
         }

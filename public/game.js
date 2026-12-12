@@ -472,23 +472,93 @@ socket.on('splitMoveComplete', () => {
 });
 
 socket.on('gameWon', (data) => {
+    const seats = data.seats || [];
+    const iWon = seats.includes(myPosition);
     // Delay win screen so players can see the final move animation
     setTimeout(() => {
-        document.getElementById('winnerText').textContent = `${data.winner} Win!`;
+        document.getElementById('winTitle').textContent = iWon ? 'You won! 🎉' : 'Good game!';
+        const winnerEl = document.getElementById('winnerText');
+        if (seats.length === 2) {
+            winnerEl.innerHTML = seats.map(seat =>
+                `<span style="color:${getPlayerColor(seat)}">${escapeHtml(playerName(seat))}</span>`
+            ).join(' and ') + ' win!';
+        } else {
+            winnerEl.textContent = `${data.winner} win!`;
+        }
         showScreen('winScreen');
+        sfx(iWon ? 'win' : 'lose');
+        if (iWon && navigator.vibrate) navigator.vibrate([100, 60, 100, 60, 250]);
+        startConfetti(seats.length ? seats.map(getPlayerColor) : null, iWon ? 260 : 120);
 
         // Show host controls for Seat1, waiting message for others
         const hostControls = document.getElementById('hostWinControls');
         const nonHostMessage = document.getElementById('nonHostWinMessage');
         if (myPosition === 'Seat1') {
-            if (hostControls) hostControls.style.display = 'block';
+            if (hostControls) hostControls.style.display = 'flex';
             if (nonHostMessage) nonHostMessage.style.display = 'none';
         } else {
             if (hostControls) hostControls.style.display = 'none';
             if (nonHostMessage) nonHostMessage.style.display = 'block';
+            const hostName = playerName('Seat1');
+            document.getElementById('nonHostWinText').textContent =
+                `Waiting for ${hostName || 'the host'} to start a new game…`;
         }
     }, 3000);
 });
+
+// Confetti for the win screen, in the winning team's colors
+let confettiFrame = null;
+function startConfetti(colors, count) {
+    const canvas = document.getElementById('confettiCanvas');
+    if (!canvas || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (confettiFrame) cancelAnimationFrame(confettiFrame);
+    const ctx = canvas.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    canvas.width = w * dpr; canvas.height = h * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const palette = (colors || []).concat(['#ffd700', '#ffffff']);
+    const bits = Array.from({ length: count }, () => ({
+        x: Math.random() * w,
+        y: -20 - Math.random() * h * 0.8,
+        vx: (Math.random() - 0.5) * 1.5,
+        vy: 1.5 + Math.random() * 2.5,
+        size: 6 + Math.random() * 6,
+        spin: Math.random() * Math.PI,
+        spinSpeed: (Math.random() - 0.5) * 0.25,
+        color: palette[Math.floor(Math.random() * palette.length)],
+        round: Math.random() < 0.3
+    }));
+    const started = performance.now();
+    const tick = (now) => {
+        const age = now - started;
+        ctx.clearRect(0, 0, w, h);
+        let alive = 0;
+        for (const b of bits) {
+            b.x += b.vx + Math.sin((now / 400) + b.spin) * 0.6;
+            b.y += b.vy;
+            b.spin += b.spinSpeed;
+            if (b.y > h + 20) {
+                if (age < 4000) { b.y = -20; b.x = Math.random() * w; } else continue;
+            }
+            alive++;
+            ctx.save();
+            ctx.translate(b.x, b.y);
+            ctx.rotate(b.spin);
+            ctx.fillStyle = b.color;
+            if (b.round) {
+                ctx.beginPath(); ctx.arc(0, 0, b.size / 2, 0, Math.PI * 2); ctx.fill();
+            } else {
+                ctx.fillRect(-b.size / 2, -b.size / 4, b.size, b.size / 2);
+            }
+            ctx.restore();
+        }
+        confettiFrame = alive && document.getElementById('winScreen').classList.contains('active')
+            ? requestAnimationFrame(tick) : null;
+        if (!confettiFrame) ctx.clearRect(0, 0, w, h);
+    };
+    confettiFrame = requestAnimationFrame(tick);
+}
 
 socket.on('error', (message) => {
     showToast(message);

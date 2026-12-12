@@ -233,16 +233,16 @@
 
         <!-- Win Screen -->
         <div id="winScreen" class="screen">
+            <canvas id="confettiCanvas" class="confetti-canvas"></canvas>
             <div class="win-container">
-                <h1>Game Over!</h1>
+                <h1 id="winTitle">Game Over!</h1>
                 <h2 id="winnerText"></h2>
                 <div id="hostWinControls" class="host-win-controls" style="display:none;">
-                    <p>As host, choose what to do next:</p>
-                    <button id="restartGameBtn" class="btn btn-primary">Play Again (Same Table)</button>
-                    <button id="closeTableBtn" class="btn btn-secondary">Close Table</button>
+                    <button id="restartGameBtn" class="btn btn-primary btn-big">🔁 Play again</button>
+                    <button id="closeTableBtn" class="btn btn-link">End the game for everyone</button>
                 </div>
                 <div id="nonHostWinMessage" class="non-host-win-message" style="display:none;">
-                    <p>Waiting for host to decide...</p>
+                    <p id="nonHostWinText">Waiting for the host to start a new game…</p>
                 </div>
             </div>
         </div>
