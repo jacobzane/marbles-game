@@ -1704,3 +1704,246 @@ body:has(#gameScreen.active) {
         font-size: 0.85rem;
     }
 }
+
+/* ============ JOINING, WAITING ROOM, LOBBY ============ */
+
+.btn-big {
+    width: 100%;
+    min-height: 54px;
+    font-size: 1.15rem;
+    border-radius: 12px;
+}
+
+.btn-link {
+    background: none;
+    border: none;
+    color: #9fa8ff;
+    font-size: 0.95rem;
+    cursor: pointer;
+    padding: 8px 4px;
+}
+
+.field-label {
+    display: block;
+    text-align: left;
+    color: #bbb;
+    font-size: 0.9rem;
+    margin-bottom: 6px;
+}
+
+.hint-text {
+    color: #aaa;
+    font-size: 0.9rem;
+    margin: 8px 0 16px;
+    line-height: 1.4;
+}
+
+.lobby-container p.hint-text {
+    margin: 8px 0 16px;
+}
+
+/* Invite landing screen */
+.invite-container {
+    max-width: 420px;
+    width: 100%;
+}
+
+.invite-container #inviteName,
+.login-container #gamePassword {
+    width: 100%;
+    padding: 14px 16px;
+    font-size: 1.1rem;
+    border: 2px solid rgba(255, 255, 255, 0.2);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.95);
+    color: #222;
+    margin-bottom: 16px;
+}
+
+.login-container #passwordSubmitBtn {
+    width: 100%;
+    min-height: 50px;
+}
+
+.invite-marbles {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.invite-marbles span {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    box-shadow: inset -3px -3px 6px rgba(0, 0, 0, 0.35), inset 3px 3px 6px rgba(255, 255, 255, 0.35);
+    animation: marbleBounce 1.4s ease-in-out infinite;
+}
+
+.invite-marbles span:nth-child(1) { background: #2196F3; }
+.invite-marbles span:nth-child(2) { background: #F44336; animation-delay: 0.15s; }
+.invite-marbles span:nth-child(3) { background: #9C27B0; animation-delay: 0.3s; }
+.invite-marbles span:nth-child(4) { background: #FF9800; animation-delay: 0.45s; }
+
+@keyframes marbleBounce {
+    0%, 100% { transform: translateY(0); }
+    40% { transform: translateY(-10px); }
+}
+
+/* Start-or-join screen */
+.table-lobby-actions {
+    margin-bottom: 24px;
+}
+
+.table-list-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    color: #aaa;
+    font-size: 0.95rem;
+    margin-bottom: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    padding-top: 16px;
+}
+
+.table-join-btn {
+    min-height: 44px;
+}
+
+/* Teams */
+.teams {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin: 8px 0 4px;
+}
+
+.team {
+    background: rgba(0, 0, 0, 0.15);
+    border-radius: 12px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.team-title {
+    color: #ccc;
+    font-size: 0.85rem;
+    font-weight: bold;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.seat-card {
+    padding: 12px 8px;
+    min-height: 56px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.15s ease, background 0.2s ease;
+}
+
+.seat-card .lobby-player-name {
+    font-size: 1.05rem;
+    word-break: break-word;
+}
+
+.seat-card[data-position="Seat1"] .lobby-player-name { color: #64b5f6; }
+.seat-card[data-position="Seat2"] .lobby-player-name { color: #ef7b72; }
+.seat-card[data-position="Seat3"] .lobby-player-name { color: #ce93d8; }
+.seat-card[data-position="Seat4"] .lobby-player-name { color: #ffb74d; }
+
+.seat-card.empty {
+    border-style: dashed;
+    opacity: 0.6;
+}
+
+.seat-card.empty .lobby-player-name {
+    color: #999;
+    font-weight: normal;
+    font-size: 0.9rem;
+}
+
+.seat-card.can-move {
+    cursor: pointer;
+    opacity: 0.85;
+}
+
+.seat-card.can-move:active {
+    transform: scale(0.97);
+}
+
+.seat-card.me {
+    background: rgba(255, 255, 255, 0.18);
+}
+
+.seat-card.away {
+    opacity: 0.55;
+}
+
+.seat-tag {
+    display: inline-block;
+    font-size: 0.7rem;
+    font-weight: bold;
+    color: #1a1a2e;
+    background: #fff;
+    border-radius: 6px;
+    padding: 1px 6px;
+    margin-left: 4px;
+    vertical-align: middle;
+}
+
+.seat-tag.host {
+    background: #FFD700;
+}
+
+.seat-tag.away {
+    background: #888;
+    color: #fff;
+}
+
+.invite-btn {
+    margin-top: 4px;
+}
+
+.waiting-room .waiting-message {
+    margin-bottom: 16px;
+}
+
+/* Host's lobby controls */
+.lobby-controls .btn-big {
+    margin-top: 16px;
+}
+
+.first-player-picker {
+    margin-top: 4px;
+    text-align: center;
+}
+
+.first-player-picker summary {
+    color: #9fa8ff;
+    cursor: pointer;
+    padding: 8px;
+    list-style: none;
+}
+
+.first-player-picker summary::-webkit-details-marker {
+    display: none;
+}
+
+.first-player-picker[open] summary {
+    margin-bottom: 8px;
+}
+
+.start-player-btn {
+    padding: 12px 8px;
+    font-size: 0.95rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#lobbyScreen .lobby-container h1 {
+    margin-bottom: 16px;
+}

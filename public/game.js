@@ -1,5 +1,29 @@
 // The saved game password is sent on every (re)connect so the server knows this browser
 const PASSWORD_KEY = 'gamePassword';
+const NAME_KEY = 'marblesName';
+
+// A random id this browser keeps, so reopening an invite link puts a player back in their own seat
+const CLIENT_ID = localStorage.getItem('marblesClientId') || (() => {
+    const id = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now());
+    localStorage.setItem('marblesClientId', id);
+    return id;
+})();
+
+// Invite links look like https://the-site/#join=CODE&key=PASSWORD
+// The part after # never reaches the server's logs. We save the password and tidy the address bar.
+const inviteFromLink = (() => {
+    const params = new URLSearchParams(location.hash.slice(1));
+    const code = params.get('join');
+    const key = params.get('key');
+    if (key) localStorage.setItem(PASSWORD_KEY, key);
+    if (code || key) history.replaceState(null, '', location.pathname + location.search);
+    return code ? code.toUpperCase() : null;
+})();
+
+function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
 const socket = io({
     auth: (cb) => cb({ password: localStorage.getItem(PASSWORD_KEY) || '' })
 });
@@ -44,6 +68,7 @@ function clearSavedSession() {
 }
 
 function restoreSession() {
+    if (inviteFromLink) return false; // the invite link decides where to go
     try {
         const saved = JSON.parse(localStorage.getItem(SESSION_KEY));
         if (!saved || !saved.tableId || Date.now() - saved.savedAt > SESSION_MAX_AGE_MS) {
@@ -88,7 +113,8 @@ socket.on('connect', () => {
         socket.emit('joinTable', {
             tableId: currentTableId,
             playerName: myPlayerName,
-            position: myPosition
+            position: myPosition,
+            clientId: CLIENT_ID
         });
         // Overlay stays visible until joinSuccess or joinError
     } else {
@@ -107,7 +133,6 @@ let turnGlowTimeout = null; // Timeout for delayed turn glow updates
 // DOM Elements
 const passwordScreen = document.getElementById('passwordScreen');
 const tableLobbyScreen = document.getElementById('tableLobbyScreen');
-const seatSelectScreen = document.getElementById('seatSelectScreen');
 const waitingScreen = document.getElementById('waitingScreen');
 const lobbyScreen = document.getElementById('lobbyScreen');
 const gameScreen = document.getElementById('gameScreen');
@@ -116,7 +141,6 @@ const gamePasswordInput = document.getElementById('gamePassword');
 const passwordSubmitBtn = document.getElementById('passwordSubmitBtn');
 const passwordError = document.getElementById('passwordError');
 const playerNameInput = document.getElementById('playerName');
-const loginError = document.getElementById('loginError');
 const gameBoard = document.getElementById('gameBoard');
 const playerHand = document.getElementById('playerHand');
 const discardBtn = document.getElementById('discardBtn');
@@ -126,8 +150,6 @@ const createTableBtn = document.getElementById('createTableBtn');
 const refreshTablesBtn = document.getElementById('refreshTablesBtn');
 const tableListEl = document.getElementById('tableList');
 const tableLobbyError = document.getElementById('tableLobbyError');
-const backToTablesBtn = document.getElementById('backToTablesBtn');
-const seatButtons = document.querySelectorAll('.seat-btn');
 
 // Lobby elements
 const lobbyControls = document.getElementById('lobbyControls');
@@ -196,11 +218,14 @@ socket.on('passwordCorrect', () => {
     if (currentTableId && myPlayerName && myPosition) {
         isReconnecting = true;
         showDisconnectOverlay();
-        socket.emit('joinTable', { tableId: currentTableId, playerName: myPlayerName, position: myPosition });
+        socket.emit('joinTable', { tableId: currentTableId, playerName: myPlayerName, position: myPosition, clientId: CLIENT_ID });
         return;
     }
-    showScreen('tableLobbyScreen');
-    socket.emit('getTables');
+    if (inviteFromLink) {
+        showInviteScreen();
+        return;
+    }
+    showLobby();
 });
 
 // The server didn't accept this browser's saved password (missing, or the password was changed)
@@ -272,23 +297,27 @@ socket.on('joinError', (message) => {
         selectedCard = null;
         isAnimating = false;
         hideDisconnectOverlay();
-        showScreen('tableLobbyScreen');
-        socket.emit('getTables');
-        showNotification('Your game session was lost. The server may have restarted.', 'error');
+        showLobby();
+        showNotification('That game has ended (the server may have restarted). Start a new one or ask for a new invite.', 'error');
     } else {
-        loginError.textContent = message;
+        const active = document.querySelector('.screen.active');
+        const errorEl = active && active.id === 'inviteScreen' ? document.getElementById('inviteError') : tableLobbyError;
+        if (errorEl) errorEl.textContent = message;
+        inviteJoinBtn.disabled = false;
     }
 });
 
 socket.on('lobbyReady', (state) => {
     gameState = state;
+    selectedStartingPlayer = null;
+    updateStartingPlayerDisplay(null);
     showScreen('lobbyScreen');
     updateLobbyDisplay();
 });
 
 socket.on('waitingRoomUpdate', (state) => {
     gameState = state;
-    updateWaitingRoom();
+    refreshPreGameScreen();
 });
 
 socket.on('startingPlayerSelected', (data) => {
@@ -322,6 +351,10 @@ socket.on('gameStateUpdate', (state) => {
     const oldPositions = captureMarblePositions();
 
     gameState = state;
+    if (!gameState.gameStarted) {
+        refreshPreGameScreen();
+        return;
+    }
     const currentPlayer = gameState.playerOrder[gameState.currentPlayerIndex];
     const isMyTurn = currentPlayer === myPosition;
 
@@ -447,17 +480,18 @@ socket.on('error', (message) => {
 
 socket.on('playerDisconnected', (data) => {
     const { position, playerName } = data;
-    showNotification(`${playerName} (${position}) disconnected. Waiting for reconnection...`, 'warning');
+    showNotification(`${playerName} lost connection. Waiting for them to come back…`, 'warning');
 });
 
 socket.on('playerReconnected', (data) => {
     const { position, playerName } = data;
-    showNotification(`${playerName} (${position}) reconnected!`, 'success');
+    if (position === myPosition) return;
+    showNotification(`${playerName} is back!`, 'success');
 });
 
 socket.on('playerRemoved', (data) => {
     const { position, playerName } = data;
-    showNotification(`${playerName} (${position}) did not reconnect and was removed from the game.`, 'error');
+    showNotification(`${playerName} didn't come back, so their seat is open again.`, 'warning');
 });
 
 // ============ TABLE LOBBY EVENTS ============
@@ -473,8 +507,7 @@ socket.on('tableClosed', () => {
     currentTableId = null;
     myPosition = null;
     gameState = null;
-    showScreen('tableLobbyScreen');
-    socket.emit('getTables');
+    showLobby();
 });
 
 socket.on('gameRestarted', (state) => {
@@ -503,12 +536,12 @@ function renderTableList(tables) {
             const name = table.seats[seat];
             const disconnected = table.disconnectedSeats && table.disconnectedSeats[seat];
             if (disconnected) {
-                return `<span class="table-seat open">${seat.replace('Seat', 'S')}: Open</span>`;
+                return `<span class="table-seat open">Open seat</span>`;
             }
-            return `<span class="table-seat ${name ? 'taken' : 'open'}">${seat.replace('Seat', 'S')}: ${name || 'Open'}</span>`;
+            return `<span class="table-seat ${name ? 'taken' : 'open'}">${name ? escapeHtml(name) : 'Open seat'}</span>`;
         }).join('');
 
-        const statusText = table.gameStarted ? 'In Game' : `${table.playerCount}/4 Players`;
+        const statusText = table.gameStarted ? 'Playing' : `${table.playerCount} of 4 here`;
         const statusClass = table.gameStarted ? 'status-ingame' : 'status-waiting';
 
         // Allow joining if there's an open/disconnected seat (even mid-game)
@@ -520,12 +553,11 @@ function renderTableList(tables) {
         else if (!canJoin) btnText = 'Full';
 
         return `
-            <div class="table-card" data-table-id="${table.id}">
+            <div class="table-card" data-table-id="${escapeHtml(table.id)}" data-invite-code="${escapeHtml(table.inviteCode || '')}">
                 <div class="table-card-header">
-                    <span class="table-id">${table.id}</span>
+                    <span class="table-id">${escapeHtml(table.hostName)}'s game</span>
                     <span class="table-status ${statusClass}">${statusText}</span>
                 </div>
-                <div class="table-card-host">Host: ${table.hostName}</div>
                 <div class="table-card-seats">${seatInfo}</div>
                 <button class="btn btn-primary table-join-btn" ${btnDisabled ? 'disabled' : ''}>
                     ${btnText}
@@ -538,61 +570,23 @@ function renderTableList(tables) {
     tableListEl.querySelectorAll('.table-join-btn:not([disabled])').forEach(btn => {
         btn.addEventListener('click', () => {
             const tableCard = btn.closest('.table-card');
-            const tableId = tableCard.dataset.tableId;
             const name = playerNameInput.value.trim();
 
             if (!name) {
-                if (tableLobbyError) tableLobbyError.textContent = 'Please enter your name first';
+                if (tableLobbyError) tableLobbyError.textContent = 'Type your name first';
+                playerNameInput.focus();
                 return;
             }
 
+            localStorage.setItem(NAME_KEY, name);
             myPlayerName = name;
-            currentTableId = tableId;
-
-            // Fetch fresh table info and show seat selection
-            socket.emit('getTables');
-            showSeatSelection(tableId);
+            socket.emit('joinByInvite', { code: tableCard.dataset.inviteCode, playerName: name, clientId: CLIENT_ID });
         });
     });
 }
 
-function showSeatSelection(tableId) {
-    const seatTableEl = document.getElementById('seatSelectTable');
-    if (seatTableEl) seatTableEl.textContent = tableId;
-    showScreen('seatSelectScreen');
-
-    // We'll update seat availability from tableList data when it arrives
-    // For now, use what we have from last fetch
-}
-
-function updateSeatAvailability(tables) {
-    if (!currentTableId) return;
-    const table = tables.find(t => t.id === currentTableId);
-    if (!table) return;
-
-    for (let i = 1; i <= 4; i++) {
-        const seat = `Seat${i}`;
-        const statusEl = document.getElementById(`seatStatus${i}`);
-        const btn = document.querySelector(`.seat-btn[data-position="${seat}"]`);
-        if (statusEl && btn) {
-            const disconnected = table.disconnectedSeats && table.disconnectedSeats[seat];
-            if (table.seats[seat] && !disconnected) {
-                statusEl.textContent = `(${table.seats[seat]})`;
-                btn.disabled = true;
-                btn.classList.add('taken');
-            } else {
-                statusEl.textContent = '(Open)';
-                btn.disabled = false;
-                btn.classList.remove('taken');
-            }
-        }
-    }
-}
-
-// Override tableList handler to also update seat availability
 socket.on('tableList', (tables) => {
     renderTableList(tables);
-    updateSeatAvailability(tables);
 });
 
 // Create table button
@@ -600,26 +594,19 @@ if (createTableBtn) {
     createTableBtn.addEventListener('click', () => {
         const name = playerNameInput.value.trim();
         if (!name) {
-            if (tableLobbyError) tableLobbyError.textContent = 'Please enter your name first';
+            if (tableLobbyError) tableLobbyError.textContent = 'Type your name first';
+            playerNameInput.focus();
             return;
         }
+        localStorage.setItem(NAME_KEY, name);
         myPlayerName = name;
-        socket.emit('createTable', { playerName: name });
+        socket.emit('createTable', { playerName: name, clientId: CLIENT_ID });
     });
 }
 
 // Refresh tables button
 if (refreshTablesBtn) {
     refreshTablesBtn.addEventListener('click', () => {
-        socket.emit('getTables');
-    });
-}
-
-// Back to tables button
-if (backToTablesBtn) {
-    backToTablesBtn.addEventListener('click', () => {
-        currentTableId = null;
-        showScreen('tableLobbyScreen');
         socket.emit('getTables');
     });
 }
@@ -633,29 +620,9 @@ if (leaveTableBtn) {
         currentTableId = null;
         myPosition = null;
         gameState = null;
-        showScreen('tableLobbyScreen');
-        socket.emit('getTables');
+        showLobby();
     });
 }
-
-// Seat selection buttons
-seatButtons.forEach(btn => {
-    btn.addEventListener('click', () => {
-        if (btn.disabled) return;
-        const position = btn.dataset.position;
-
-        if (!myPlayerName) {
-            if (loginError) loginError.textContent = 'Please enter your name';
-            return;
-        }
-
-        socket.emit('joinTable', {
-            tableId: currentTableId,
-            playerName: myPlayerName,
-            position: position
-        });
-    });
-});
 
 // ============ WIN SCREEN HOST CONTROLS ============
 
@@ -675,8 +642,7 @@ if (closeTableBtn) {
         currentTableId = null;
         myPosition = null;
         gameState = null;
-        showScreen('tableLobbyScreen');
-        socket.emit('getTables');
+        showLobby();
     });
 }
 
@@ -715,10 +681,101 @@ randomizeStartBtn.addEventListener('click', () => {
 
 // Lobby: Begin game button
 beginGameBtn.addEventListener('click', () => {
-    if (selectedStartingPlayer) {
-        socket.emit('startGame', { startingPlayer: selectedStartingPlayer });
+    let startingPlayer = selectedStartingPlayer;
+    if (!startingPlayer) {
+        const seats = ['Seat1', 'Seat2', 'Seat3', 'Seat4'];
+        startingPlayer = seats[Math.floor(Math.random() * seats.length)];
     }
+    beginGameBtn.disabled = true;
+    setTimeout(() => { beginGameBtn.disabled = false; }, 3000);
+    socket.emit('startGame', { startingPlayer });
 });
+
+// The "start or join a game" screen, with the remembered name filled in
+function showLobby() {
+    if (!playerNameInput.value) playerNameInput.value = localStorage.getItem(NAME_KEY) || '';
+    if (tableLobbyError) tableLobbyError.textContent = '';
+    showScreen('tableLobbyScreen');
+    socket.emit('getTables');
+}
+
+// ---- Invite links ----
+const inviteJoinBtn = document.getElementById('inviteJoinBtn');
+const inviteNameInput = document.getElementById('inviteName');
+
+function showInviteScreen() {
+    if (!inviteNameInput.value) inviteNameInput.value = localStorage.getItem(NAME_KEY) || '';
+    document.getElementById('inviteError').textContent = '';
+    inviteJoinBtn.disabled = false;
+    showScreen('inviteScreen');
+    socket.emit('inviteInfo', { code: inviteFromLink });
+}
+
+socket.on('inviteInfo', (info) => {
+    const headline = document.getElementById('inviteHeadline');
+    if (!info.found) {
+        headline.textContent = 'That game has ended or the link is old. Ask your friend for a new link.';
+        inviteJoinBtn.textContent = 'See open games';
+        inviteJoinBtn.dataset.mode = 'lobby';
+        return;
+    }
+    inviteJoinBtn.textContent = 'Join the game';
+    inviteJoinBtn.dataset.mode = 'join';
+    const others = info.playerNames.filter(n => n !== info.hostName);
+    let text = `${info.hostName} invited you to play!`;
+    if (others.length > 0) text += ` ${others.join(' and ')} ${others.length === 1 ? 'is' : 'are'} already in.`;
+    headline.textContent = text;
+});
+
+inviteJoinBtn.addEventListener('click', () => {
+    if (inviteJoinBtn.dataset.mode === 'lobby') {
+        showLobby();
+        return;
+    }
+    const name = inviteNameInput.value.trim();
+    const errorEl = document.getElementById('inviteError');
+    if (!name) {
+        errorEl.textContent = 'Type your name first';
+        inviteNameInput.focus();
+        return;
+    }
+    errorEl.textContent = '';
+    localStorage.setItem(NAME_KEY, name);
+    myPlayerName = name;
+    inviteJoinBtn.disabled = true;
+    socket.emit('joinByInvite', { code: inviteFromLink, playerName: name, clientId: CLIENT_ID });
+});
+
+inviteNameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') inviteJoinBtn.click();
+});
+
+function getInviteLink() {
+    const key = localStorage.getItem(PASSWORD_KEY) || '';
+    return `${location.origin}/#join=${gameState.inviteCode}&key=${encodeURIComponent(key)}`;
+}
+
+async function shareInvite() {
+    if (!gameState || !gameState.inviteCode) return;
+    const url = getInviteLink();
+    const text = `${myPlayerName} invited you to play Minnesota Marbles! Tap the link to join:`;
+    if (navigator.share) {
+        try {
+            await navigator.share({ title: 'Minnesota Marbles', text, url });
+            return;
+        } catch (err) {
+            if (err && err.name === 'AbortError') return; // they closed the share sheet
+        }
+    }
+    try {
+        await navigator.clipboard.writeText(`${text} ${url}`);
+        showNotification('Invite link copied! Paste it into a text to your friends.', 'success');
+    } catch (err) {
+        window.prompt('Copy this link and send it to your friends:', url);
+    }
+}
+
+document.getElementById('inviteBtn').addEventListener('click', shareInvite);
 
 function showScreen(screenId) {
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
@@ -752,117 +809,105 @@ document.addEventListener('visibilitychange', () => {
     updateWakeLock();
 });
 
-function updateSeatIndicator() {
-    const seatIndicator = document.getElementById('seatIndicator');
-    if (seatIndicator && myPosition) {
-        seatIndicator.textContent = `You are ${myPosition.replace('Seat', 'Seat ')}`;
-    }
-}
-
 function updateLobbyDisplay() {
     if (!gameState) return;
+    renderSeatCards('lobbyPlayer');
 
-    // Update player names in lobby
-    for (let i = 1; i <= 4; i++) {
-        const position = `Seat${i}`;
-        const playerEl = document.getElementById(`lobbyPlayer${i}`);
-        if (playerEl) {
-            playerEl.textContent = gameState.players[position]?.name || 'Waiting...';
-        }
-    }
-
-    // Show controls only for Seat 1, waiting message for others
+    // The host (Seat 1) starts the game; everyone else waits
+    const hostName = gameState.players.Seat1 ? gameState.players.Seat1.name : 'the host';
     if (myPosition === 'Seat1') {
         lobbyControls.style.display = 'block';
         lobbyWaiting.style.display = 'none';
     } else {
         lobbyControls.style.display = 'none';
         lobbyWaiting.style.display = 'block';
+        document.getElementById('lobbyWaitingMessage').textContent = `Waiting for ${hostName} to start the game…`;
     }
+}
+
+// Seat cards in the waiting room and lobby, grouped by team
+function renderSeatCards(idPrefix) {
+    const canMove = !gameState.gameStarted && myPosition && myPosition !== 'Seat1';
+    for (let i = 1; i <= 4; i++) {
+        const position = `Seat${i}`;
+        const nameEl = document.getElementById(`${idPrefix}${i}`);
+        if (!nameEl) continue;
+        const card = nameEl.closest('.seat-card');
+        const player = gameState.players[position];
+        const movable = !player && canMove;
+        card.classList.toggle('empty', !player);
+        card.classList.toggle('me', position === myPosition);
+        card.classList.toggle('can-move', movable);
+        card.classList.toggle('away', !!(player && player.disconnected));
+        if (player) {
+            let html = escapeHtml(player.name);
+            if (position === myPosition) html += ' <span class="seat-tag">You</span>';
+            if (position === 'Seat1') html += ' <span class="seat-tag host">Host</span>';
+            if (player.disconnected) html += ' <span class="seat-tag away">away</span>';
+            nameEl.innerHTML = html;
+        } else {
+            nameEl.textContent = movable ? 'Tap to sit here' : 'Empty seat';
+        }
+    }
+}
+
+// Tap an empty seat (before the game starts) to move there
+document.addEventListener('click', (e) => {
+    const card = e.target.closest('.seat-card.can-move');
+    if (!card) return;
+    socket.emit('changeSeat', { position: card.dataset.position });
+});
+
+// Keep the waiting room and lobby in step as people join, leave or switch seats
+function refreshPreGameScreen() {
+    if (!gameState || gameState.gameStarted || !myPosition) return;
+    const active = document.querySelector('.screen.active');
+    if (!active || !['waitingScreen', 'lobbyScreen'].includes(active.id)) return;
+    const full = Object.keys(gameState.players).length === 4;
+    if (!full && active.id === 'lobbyScreen') showScreen('waitingScreen');
+    updateWaitingRoom();
+    updateLobbyDisplay();
 }
 
 function updateWaitingRoom() {
     if (!gameState) return;
+    renderSeatCards('waitingPlayer');
 
-    let playerCount = 0;
-    const playerColors = {
-        Seat1: '#2196F3',
-        Seat2: '#F44336',
-        Seat3: '#9C27B0',
-        Seat4: '#FF9800'
-    };
-
-    // Update player names in waiting room
-    for (let i = 1; i <= 4; i++) {
-        const position = `Seat${i}`;
-        const playerEl = document.getElementById(`waitingPlayer${i}`);
-        if (playerEl) {
-            const playerName = gameState.players[position]?.name;
-            if (playerName) {
-                playerEl.textContent = playerName;
-                playerEl.style.color = playerColors[position];
-                playerEl.style.fontWeight = 'bold';
-                playerCount++;
-            } else {
-                playerEl.textContent = 'Empty';
-                playerEl.style.color = '#888';
-                playerEl.style.fontWeight = 'normal';
-            }
-        }
-    }
-
-    // Update status text
+    const playerCount = Object.keys(gameState.players).length;
+    const missing = 4 - playerCount;
     const statusEl = document.getElementById('waitingStatus');
-    if (statusEl) {
-        statusEl.textContent = `${playerCount} of 4 players joined`;
+    if (statusEl) statusEl.textContent = `${playerCount} of 4 players here`;
+    const messageEl = document.getElementById('waitingMessage');
+    if (messageEl) {
+        messageEl.textContent = missing === 1 ? 'Waiting for 1 more player…' : `Waiting for ${missing} more players…`;
+    }
+    const hint = document.getElementById('seatMoveHint');
+    if (hint) {
+        hint.textContent = myPosition === 'Seat1'
+            ? 'Partners sit across from each other: Team 1 vs Team 2.'
+            : 'Partners sit across from each other. Tap an empty seat to switch teams.';
     }
 }
 
 function selectStartingPlayer(position) {
     selectedStartingPlayer = position;
-
-    // Update button styles
-    startPlayerButtons.forEach(btn => {
-        if (btn.dataset.position === position) {
-            btn.classList.add('selected');
-        } else {
-            btn.classList.remove('selected');
-        }
-    });
-
-    // Update selected player display
-    document.getElementById('selectedStartPlayer').textContent =
-        `${position.replace('Seat', 'Seat ')} (${gameState.players[position]?.name || 'Unknown'})`;
-
-    // Enable start button
-    beginGameBtn.disabled = false;
-
-    // Notify other players
+    updateStartingPlayerDisplay(position);
+    // Let the other players see who will go first
     socket.emit('selectStartingPlayer', { startingPlayer: position });
 }
 
 function updateStartingPlayerDisplay(startingPlayer) {
-    const displayText = `${startingPlayer.replace('Seat', 'Seat ')} (${gameState.players[startingPlayer]?.name || 'Unknown'})`;
+    const name = startingPlayer && gameState && gameState.players[startingPlayer]
+        ? gameState.players[startingPlayer].name
+        : null;
+    const displayText = name || 'picked at random';
+    document.getElementById('selectedStartPlayer').textContent = displayText;
+    document.getElementById('waitingStartPlayer').textContent = displayText;
 
-    // Update for Seat 1 (in controls)
-    const selectedStartEl = document.getElementById('selectedStartPlayer');
-    if (selectedStartEl) {
-        selectedStartEl.textContent = displayText;
-    }
-
-    // Update for other players (in waiting area)
-    const waitingStartEl = document.getElementById('waitingStartPlayer');
-    if (waitingStartEl) {
-        waitingStartEl.textContent = displayText;
-    }
-
-    // Update button styles for all players
     startPlayerButtons.forEach(btn => {
-        if (btn.dataset.position === startingPlayer) {
-            btn.classList.add('selected');
-        } else {
-            btn.classList.remove('selected');
-        }
+        btn.classList.toggle('selected', btn.dataset.position === startingPlayer);
+        const player = gameState && gameState.players[btn.dataset.position];
+        if (player) btn.textContent = player.name;
     });
 }
 
@@ -3702,14 +3747,21 @@ gameBoard.addEventListener('click', (e) => {
 
 // Check if already authenticated on page load
 window.addEventListener('load', () => {
+    if (inviteFromLink) {
+        if (localStorage.getItem(PASSWORD_KEY)) {
+            showInviteScreen();
+        } else {
+            document.getElementById('passwordPrompt').textContent = 'Enter the password your friend gave you';
+        }
+        return;
+    }
     if (restoringSession && localStorage.getItem(PASSWORD_KEY)) {
         // Rejoining a saved seat; joinSuccess/joinError decides which screen to show
         if (!gameState) showDisconnectOverlay();
         return;
     }
     if (localStorage.getItem(PASSWORD_KEY)) {
-        showScreen('tableLobbyScreen');
-        socket.emit('getTables');
+        showLobby();
     }
 });
 

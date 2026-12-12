@@ -20,11 +20,24 @@
         <!-- Password Screen -->
         <div id="passwordScreen" class="screen active">
             <div class="login-container">
-                <h1>🔒 Private Game</h1>
-                <p>Enter password to continue</p>
+                <h1>Minnesota Marbles</h1>
+                <p id="passwordPrompt">Enter the game password</p>
                 <input type="password" id="gamePassword" placeholder="Enter password" maxlength="50">
                 <button id="passwordSubmitBtn" class="btn btn-primary">Enter</button>
                 <div id="passwordError" class="error-message"></div>
+            </div>
+        </div>
+
+        <!-- Invite Screen (opened from an invite link) -->
+        <div id="inviteScreen" class="screen">
+            <div class="login-container invite-container">
+                <div class="invite-marbles" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+                <h1>Minnesota Marbles</h1>
+                <p id="inviteHeadline">You're invited to a game!</p>
+                <label class="field-label" for="inviteName">Your name</label>
+                <input type="text" id="inviteName" placeholder="Type your name" maxlength="20" autocomplete="given-name" enterkeyhint="go">
+                <button id="inviteJoinBtn" class="btn btn-primary btn-big">Join the game</button>
+                <div id="inviteError" class="error-message"></div>
             </div>
         </div>
 
@@ -32,15 +45,19 @@
         <div id="tableLobbyScreen" class="screen">
             <div class="lobby-container table-lobby">
                 <h1>Minnesota Marbles</h1>
-                <p>Join a table or create a new one</p>
 
                 <div class="table-lobby-name">
-                    <input type="text" id="playerName" placeholder="Enter your name" maxlength="20">
+                    <label class="field-label" for="playerName">Your name</label>
+                    <input type="text" id="playerName" placeholder="Type your name" maxlength="20" autocomplete="given-name">
                 </div>
 
                 <div class="table-lobby-actions">
-                    <button id="createTableBtn" class="btn btn-primary">Create New Table</button>
-                    <button id="refreshTablesBtn" class="btn btn-secondary">Refresh</button>
+                    <button id="createTableBtn" class="btn btn-primary btn-big">Start a new game</button>
+                </div>
+
+                <div class="table-list-header">
+                    <span>Or join a game</span>
+                    <button id="refreshTablesBtn" class="btn-link">↻ Refresh</button>
                 </div>
 
                 <div id="tableList" class="table-list">
@@ -51,98 +68,70 @@
             </div>
         </div>
 
-        <!-- Seat Selection Screen (after picking a table) -->
-        <div id="seatSelectScreen" class="screen">
-            <div class="lobby-container">
-                <h1>Choose a Seat</h1>
-                <p>Team game: Seats 1 & 3 vs Seats 2 & 4</p>
-                <p id="seatSelectTable" class="table-id-display"></p>
-                <div class="position-select">
-                    <div class="team-label">Team 1</div>
-                    <button class="position-btn seat-btn" data-position="Seat1">Seat 1 <span class="seat-status" id="seatStatus1"></span></button>
-                    <button class="position-btn seat-btn" data-position="Seat3">Seat 3 <span class="seat-status" id="seatStatus3"></span></button>
-                    <div class="team-label">Team 2</div>
-                    <button class="position-btn seat-btn" data-position="Seat2">Seat 2 <span class="seat-status" id="seatStatus2"></span></button>
-                    <button class="position-btn seat-btn" data-position="Seat4">Seat 4 <span class="seat-status" id="seatStatus4"></span></button>
-                </div>
-                <button id="backToTablesBtn" class="btn btn-secondary">Back to Tables</button>
-                <div id="loginError" class="error-message"></div>
-            </div>
-        </div>
-
-        <!-- Waiting Room Screen -->
+        <!-- Waiting Room Screen (fewer than 4 players) -->
         <div id="waitingScreen" class="screen">
-            <div class="lobby-container">
+            <div class="lobby-container waiting-room">
                 <h1>Minnesota Marbles</h1>
-                <p class="waiting-message">Waiting for players to join...</p>
+                <p class="waiting-message" id="waitingMessage">Waiting for players…</p>
 
-                <div class="players-list">
-                    <div class="lobby-player" data-position="Seat1">
-                        <div class="lobby-player-label">Seat 1</div>
-                        <div class="lobby-player-name" id="waitingPlayer1">Empty</div>
+                <button id="inviteBtn" class="btn btn-primary btn-big invite-btn">📨 Invite friends</button>
+                <p class="hint-text">Sends a link by text. Friends tap it, type their name, and they're in.</p>
+
+                <div class="teams">
+                    <div class="team">
+                        <div class="team-title">Team 1</div>
+                        <div class="lobby-player seat-card" data-position="Seat1"><div class="lobby-player-name" id="waitingPlayer1">Empty</div></div>
+                        <div class="lobby-player seat-card" data-position="Seat3"><div class="lobby-player-name" id="waitingPlayer3">Empty</div></div>
                     </div>
-                    <div class="lobby-player" data-position="Seat2">
-                        <div class="lobby-player-label">Seat 2</div>
-                        <div class="lobby-player-name" id="waitingPlayer2">Empty</div>
-                    </div>
-                    <div class="lobby-player" data-position="Seat3">
-                        <div class="lobby-player-label">Seat 3</div>
-                        <div class="lobby-player-name" id="waitingPlayer3">Empty</div>
-                    </div>
-                    <div class="lobby-player" data-position="Seat4">
-                        <div class="lobby-player-label">Seat 4</div>
-                        <div class="lobby-player-name" id="waitingPlayer4">Empty</div>
+                    <div class="team">
+                        <div class="team-title">Team 2</div>
+                        <div class="lobby-player seat-card" data-position="Seat2"><div class="lobby-player-name" id="waitingPlayer2">Empty</div></div>
+                        <div class="lobby-player seat-card" data-position="Seat4"><div class="lobby-player-name" id="waitingPlayer4">Empty</div></div>
                     </div>
                 </div>
+                <p class="hint-text" id="seatMoveHint">Partners sit across from each other. Tap an empty seat to switch teams.</p>
 
-                <p class="waiting-status" id="waitingStatus">0 of 4 players joined</p>
-                <button id="leaveTableBtn" class="btn btn-secondary" style="margin-top: 20px;">Leave Table</button>
+                <p class="waiting-status" id="waitingStatus">1 of 4 players here</p>
+                <button id="leaveTableBtn" class="btn btn-secondary">Leave</button>
             </div>
         </div>
 
-        <!-- Lobby Screen -->
+        <!-- Lobby Screen (all 4 players here) -->
         <div id="lobbyScreen" class="screen">
             <div class="lobby-container">
-                <h1>Game Lobby</h1>
-                <p>All players ready! Waiting for Seat 1 to start the game...</p>
+                <h1>Everyone's here!</h1>
 
-                <div class="players-list">
-                    <div class="lobby-player" data-position="Seat1">
-                        <div class="lobby-player-label">Seat 1</div>
-                        <div class="lobby-player-name" id="lobbyPlayer1">Waiting...</div>
+                <div class="teams">
+                    <div class="team">
+                        <div class="team-title">Team 1</div>
+                        <div class="lobby-player seat-card" data-position="Seat1"><div class="lobby-player-name" id="lobbyPlayer1">Waiting...</div></div>
+                        <div class="lobby-player seat-card" data-position="Seat3"><div class="lobby-player-name" id="lobbyPlayer3">Waiting...</div></div>
                     </div>
-                    <div class="lobby-player" data-position="Seat2">
-                        <div class="lobby-player-label">Seat 2</div>
-                        <div class="lobby-player-name" id="lobbyPlayer2">Waiting...</div>
-                    </div>
-                    <div class="lobby-player" data-position="Seat3">
-                        <div class="lobby-player-label">Seat 3</div>
-                        <div class="lobby-player-name" id="lobbyPlayer3">Waiting...</div>
-                    </div>
-                    <div class="lobby-player" data-position="Seat4">
-                        <div class="lobby-player-label">Seat 4</div>
-                        <div class="lobby-player-name" id="lobbyPlayer4">Waiting...</div>
+                    <div class="team">
+                        <div class="team-title">Team 2</div>
+                        <div class="lobby-player seat-card" data-position="Seat2"><div class="lobby-player-name" id="lobbyPlayer2">Waiting...</div></div>
+                        <div class="lobby-player seat-card" data-position="Seat4"><div class="lobby-player-name" id="lobbyPlayer4">Waiting...</div></div>
                     </div>
                 </div>
 
                 <div id="lobbyControls" class="lobby-controls">
-                    <h3>Select Starting Player</h3>
-                    <div class="starting-player-select">
-                        <button class="btn btn-secondary start-player-btn" data-position="Seat1">Seat 1</button>
-                        <button class="btn btn-secondary start-player-btn" data-position="Seat2">Seat 2</button>
-                        <button class="btn btn-secondary start-player-btn" data-position="Seat3">Seat 3</button>
-                        <button class="btn btn-secondary start-player-btn" data-position="Seat4">Seat 4</button>
-                    </div>
-                    <button id="randomizeStartBtn" class="btn btn-primary">Randomize Start</button>
-                    <div class="selected-start-info">
-                        <p>Starting Player: <span id="selectedStartPlayer">Not selected</span></p>
-                    </div>
-                    <button id="beginGameBtn" class="btn btn-primary" disabled>Start Game</button>
+                    <button id="beginGameBtn" class="btn btn-primary btn-big">▶ Start the game</button>
+                    <p class="hint-text">Goes first: <span id="selectedStartPlayer">picked at random</span></p>
+                    <details class="first-player-picker">
+                        <summary>Choose who goes first</summary>
+                        <div class="starting-player-select">
+                            <button class="btn btn-secondary start-player-btn" data-position="Seat1">Seat 1</button>
+                            <button class="btn btn-secondary start-player-btn" data-position="Seat2">Seat 2</button>
+                            <button class="btn btn-secondary start-player-btn" data-position="Seat3">Seat 3</button>
+                            <button class="btn btn-secondary start-player-btn" data-position="Seat4">Seat 4</button>
+                        </div>
+                        <button id="randomizeStartBtn" class="btn btn-secondary">🎲 Random</button>
+                    </details>
                 </div>
 
                 <div id="lobbyWaiting" class="lobby-waiting">
-                    <p>Waiting for Seat 1 to start the game...</p>
-                    <p>Starting Player: <span id="waitingStartPlayer">Not selected</span></p>
+                    <p class="waiting-message" id="lobbyWaitingMessage">Waiting for the host to start…</p>
+                    <p class="hint-text">Goes first: <span id="waitingStartPlayer">picked at random</span></p>
                 </div>
             </div>
         </div>

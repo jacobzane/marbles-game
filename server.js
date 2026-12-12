@@ -89,6 +89,32 @@ let tables = {};  // Map of tableId -> gameState
 let playerToTable = {};  // Map of socketId -> tableId
 let disconnectionTimeouts = {};  // Map of `${tableId}-${position}` -> timeout
 
+const SEATS = ['Seat1', 'Seat2', 'Seat3', 'Seat4'];
+
+// Short code for invite links. No 0/O/1/I/L so it can be read out loud without confusion.
+function makeInviteCode() {
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  let code;
+  do {
+    code = Array.from({ length: 5 }, () => alphabet[crypto.randomInt(alphabet.length)]).join('');
+  } while (Object.values(tables).some(t => t.inviteCode === code));
+  return code;
+}
+
+// Names are shown to everyone: trim, squash spaces, cap the length
+function cleanName(name) {
+  return String(name || '').replace(/\s+/g, ' ').trim().slice(0, 20);
+}
+
+// Random id each browser makes for itself, so a player reopening an invite link gets their own seat back
+function cleanClientId(id) {
+  return typeof id === 'string' ? id.slice(0, 64) : null;
+}
+
+function sameName(a, b) {
+  return String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+}
+
 // Generate sequential table ID ("Table 1", "Table 2", etc.)
 let nextTableNumber = 1;
 function generateTableId() {
@@ -102,6 +128,7 @@ function generateTableId() {
 function createNewTable(tableId, hostName) {
   return {
     id: tableId,
+    inviteCode: makeInviteCode(),
     hostName: hostName,
     players: {},
     playerOrder: [],
@@ -1134,7 +1161,8 @@ io.on('connection', (socket) => {
         gameStarted: t.gameStarted,
         seats,
         disconnectedSeats,
-        hasOpenSeat
+        hasOpenSeat,
+        inviteCode: t.inviteCode
       };
     });
     socket.emit('tableList', tableList);
@@ -1142,7 +1170,11 @@ io.on('connection', (socket) => {
 
   // Create a new table
   socket.on('createTable', (data) => {
-    const { playerName } = data;
+    const playerName = cleanName(data && data.playerName);
+    if (!playerName) {
+      socket.emit('joinError', 'Please type your name first');
+      return;
+    }
     const tableId = generateTableId();
     const gameState = createNewTable(tableId, playerName);
     tables[tableId] = gameState;
@@ -1151,6 +1183,7 @@ io.on('connection', (socket) => {
     const position = 'Seat1';
     gameState.players[position] = {
       socketId: socket.id,
+      clientId: cleanClientId(data && data.clientId),
       name: playerName,
       position,
       hand: [],
@@ -1179,8 +1212,14 @@ io.on('connection', (socket) => {
   });
 
   // Join an existing table
-  socket.on('joinTable', (data) => {
-    const { tableId, playerName, position } = data;
+  const handleJoinTable = (data) => {
+    const tableId = data && data.tableId;
+    const position = data && data.position;
+    const playerName = cleanName(data && data.playerName);
+    if (!playerName || !SEATS.includes(position)) {
+      socket.emit('joinError', 'Please type your name first');
+      return;
+    }
     const gameState = tables[tableId];
 
     if (!gameState) {
@@ -1224,6 +1263,7 @@ io.on('connection', (socket) => {
         existingPlayer.name = playerName;
         existingPlayer.disconnected = false;
         existingPlayer.disconnectedAt = null;
+        if (data && data.clientId) existingPlayer.clientId = cleanClientId(data.clientId);
         playerToTable[socket.id] = tableId;
         socket.join(tableId);
 
@@ -1266,6 +1306,7 @@ io.on('connection', (socket) => {
 
     gameState.players[position] = {
       socketId: socket.id,
+      clientId: cleanClientId(data && data.clientId),
       name: playerName,
       position,
       hand: [],
@@ -1296,6 +1337,113 @@ io.on('connection', (socket) => {
 
     // Broadcast updated table list
     io.emit('tableListUpdated');
+  };
+  socket.on('joinTable', handleJoinTable);
+
+  // Join from an invite link: find the table by its code and pick a seat automatically
+  socket.on('joinByInvite', (data) => {
+    const code = String((data && data.code) || '').toUpperCase().trim();
+    const playerName = cleanName(data && data.playerName);
+    if (!playerName) {
+      socket.emit('joinError', 'Please type your name first');
+      return;
+    }
+    const gameState = Object.values(tables).find(t => t.inviteCode === code);
+    if (!gameState) {
+      socket.emit('joinError', 'That game has ended or the link is old. Ask for a new invite link.');
+      return;
+    }
+
+    // Already sitting at this table (e.g. tapped Join twice)
+    if (playerToTable[socket.id] === gameState.id) {
+      const current = getPositionForSocket(socket.id);
+      if (current) {
+        socket.emit('joinSuccess', { position: current, gameState });
+        return;
+      }
+    }
+
+    const isLive = (pos) => {
+      const p = gameState.players[pos];
+      return !!p && !p.disconnected && !!io.sockets.sockets.get(p.socketId);
+    };
+
+    // Coming back on the same phone: their own seat, even if the old connection hasn't timed out yet
+    const clientId = cleanClientId(data && data.clientId);
+    let position = clientId ? SEATS.find(pos => gameState.players[pos] && gameState.players[pos].clientId === clientId) : null;
+    if (position) {
+      const existing = gameState.players[position];
+      handleJoinTable({ tableId: gameState.id, playerName: existing.name, position, clientId });
+      return;
+    }
+
+    // Coming back on another phone: a seat with this name that isn't connected
+    position = SEATS.find(pos => gameState.players[pos] && !isLive(pos) && sameName(gameState.players[pos].name, playerName));
+    if (!position) {
+      if (SEATS.some(pos => isLive(pos) && sameName(gameState.players[pos].name, playerName))) {
+        socket.emit('joinError', `Someone here is already called ${playerName}. Add a letter to your name.`);
+        return;
+      }
+      if (!gameState.gameStarted) position = SEATS.find(pos => !gameState.players[pos]);
+      if (!position) position = SEATS.find(pos => gameState.players[pos] && !isLive(pos));
+    }
+    if (!position) {
+      socket.emit('joinError', 'This game is full.');
+      return;
+    }
+    handleJoinTable({ tableId: gameState.id, playerName, position, clientId });
+  });
+
+  // For the invite screen: whose game this link is for
+  socket.on('inviteInfo', (data) => {
+    const code = String((data && data.code) || '').toUpperCase().trim();
+    const gameState = Object.values(tables).find(t => t.inviteCode === code);
+    if (!gameState) {
+      socket.emit('inviteInfo', { found: false });
+      return;
+    }
+    socket.emit('inviteInfo', {
+      found: true,
+      hostName: gameState.hostName,
+      playerNames: SEATS.filter(pos => gameState.players[pos]).map(pos => gameState.players[pos].name),
+      gameStarted: gameState.gameStarted
+    });
+  });
+
+  // Before the game starts, players (except the host in Seat 1) can move to an empty seat
+  socket.on('changeSeat', (data) => {
+    const gameState = getTableForSocket(socket.id);
+    if (!gameState || gameState.gameStarted) return;
+    const from = getPositionForSocket(socket.id);
+    const to = data && data.position;
+    if (!from || from === 'Seat1' || to === 'Seat1' || !SEATS.includes(to) || gameState.players[to]) return;
+
+    const player = gameState.players[from];
+    delete gameState.players[from];
+    player.position = to;
+    gameState.players[to] = player;
+    for (let i = 0; i < 5; i++) {
+      gameState.board[from].start[i].marble = null;
+      gameState.board[to].start[i].marble = to;
+    }
+    gameState.playerOrder = gameState.playerOrder.map(p => (p === from ? to : p));
+
+    socket.emit('joinSuccess', { position: to, gameState });
+    io.to(gameState.id).emit('waitingRoomUpdate', gameState);
+    io.to(gameState.id).emit('gameStateUpdate', gameState);
+    io.emit('tableListUpdated');
+  });
+
+  // Lets the current player's screen say "no moves possible" using the real rules
+  socket.on('checkCanPlay', () => {
+    const gameState = getTableForSocket(socket.id);
+    const position = getPositionForSocket(socket.id);
+    if (!gameState || !position || !gameState.gameStarted) return;
+    const isTurn = gameState.playerOrder[gameState.currentPlayerIndex] === position;
+    socket.emit('canPlayResult', {
+      canPlay: !isTurn || hasLegalPlay(gameState, position),
+      turnIndex: gameState.currentPlayerIndex
+    });
   });
 
   // Leave table (go back to lobby)
