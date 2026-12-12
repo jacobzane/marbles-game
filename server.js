@@ -1017,6 +1017,7 @@ function startGame(gameState, startingPlayer) {
   gameState.deck = createDeck();
   gameState.gameStarted = true;
   gameState.movesLog = []; // Reset moves log for new game
+  gameState.gameOver = null;
 
   // Set starting player
   const startIndex = gameState.playerOrder.indexOf(startingPlayer);
@@ -1501,6 +1502,7 @@ io.on('connection', (socket) => {
   socket.on('partialMove', (data) => {
     const gameState = getTableForSocket(socket.id);
     if (!gameState) return;
+    if (gameState.gameOver) return; // the game has been won
 
     const { position, cardIndex, cardType, moveData } = data;
 
@@ -1568,6 +1570,7 @@ io.on('connection', (socket) => {
             io.to(gameState.id).emit('gameStateUpdate', gameState);
             const name1 = gameState.players[position].name;
             const name2 = gameState.players[teammate].name;
+            gameState.gameOver = { winner: `${name1} and ${name2}`, seats: [position, teammate] };
             io.to(gameState.id).emit('gameWon', {
               winner: `${name1} and ${name2}`,
             seats: [position, teammate]
@@ -1607,6 +1610,7 @@ io.on('connection', (socket) => {
   socket.on('completeSplitMove', (data) => {
     const gameState = getTableForSocket(socket.id);
     if (!gameState) return;
+    if (gameState.gameOver) return; // the game has been won
 
     const { position, moveData } = data;
 
@@ -1666,6 +1670,7 @@ io.on('connection', (socket) => {
           io.to(gameState.id).emit('gameStateUpdate', gameState);
           const name1 = gameState.players[position].name;
           const name2 = gameState.players[teammate].name;
+          gameState.gameOver = { winner: `${name1} and ${name2}`, seats: [position, teammate] };
           io.to(gameState.id).emit('gameWon', {
             winner: `${name1} and ${name2}`,
             seats: [position, teammate]
@@ -1685,6 +1690,7 @@ io.on('connection', (socket) => {
   socket.on('cancelSplitMove', () => {
     const gameState = getTableForSocket(socket.id);
     if (!gameState) return;
+    if (gameState.gameOver) return;
     const position = getPositionForSocket(socket.id);
     const pending = gameState.pendingSplitMove;
     if (!pending || pending.player !== position) {
@@ -1699,6 +1705,7 @@ io.on('connection', (socket) => {
   socket.on('playCard', (data) => {
     const gameState = getTableForSocket(socket.id);
     if (!gameState) return;
+    if (gameState.gameOver) return; // the game has been won
 
     const { position, cardIndex, moveData } = data;
 
@@ -1741,6 +1748,7 @@ io.on('connection', (socket) => {
           io.to(gameState.id).emit('gameStateUpdate', gameState);
           const name1 = gameState.players[position].name;
           const name2 = gameState.players[teammate].name;
+          gameState.gameOver = { winner: `${name1} and ${name2}`, seats: [position, teammate] };
           io.to(gameState.id).emit('gameWon', {
             winner: `${name1} and ${name2}`,
             seats: [position, teammate]
@@ -1760,6 +1768,7 @@ io.on('connection', (socket) => {
   socket.on('discardCard', (data) => {
     const gameState = getTableForSocket(socket.id);
     if (!gameState) return;
+    if (gameState.gameOver) return; // the game has been won
 
     const { position, cardIndex } = data;
 
@@ -1824,6 +1833,7 @@ io.on('connection', (socket) => {
     gameState.gameStarted = false;
     gameState.pendingSplitMove = null;
     delete splitSnapshots[gameState.id];
+    gameState.gameOver = null;
     gameState.movesLog = [];
     gameState.currentMoveLandingEffects = [];
     gameState.currentPlayerIndex = 0;
@@ -2393,6 +2403,7 @@ function nextTurn(gameState) {
 }
 
 function skipDisconnectedPlayers(gameState) {
+  if (gameState.gameOver) return;
   // Skip up to 3 disconnected players in a row (avoid infinite loop if all disconnected)
   for (let i = 0; i < 3; i++) {
     const currentPlayer = gameState.playerOrder[gameState.currentPlayerIndex];

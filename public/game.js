@@ -282,7 +282,11 @@ socket.on('joinSuccess', (data) => {
         showScreen('gameScreen');
         renderGame();
         updateTurnGlow();
-        onTurnShown();
+        if (gameState.gameOver) {
+            showWinScreen(gameState.gameOver, 0); // came back after the game was won
+        } else {
+            onTurnShown();
+        }
     } else if (Object.keys(gameState.players).length === 4) {
         // All 4 players, show lobby
         showScreen('lobbyScreen');
@@ -531,9 +535,13 @@ socket.on('splitMoveComplete', () => {
 });
 
 socket.on('gameWon', (data) => {
+    // Delay win screen so players can see the final move animation
+    showWinScreen(data, 3000);
+});
+
+function showWinScreen(data, delayMs) {
     const seats = data.seats || [];
     const iWon = seats.includes(myPosition);
-    // Delay win screen so players can see the final move animation
     setTimeout(() => {
         document.getElementById('winTitle').textContent = iWon ? 'You won! 🎉' : 'Good game!';
         const winnerEl = document.getElementById('winnerText');
@@ -562,8 +570,8 @@ socket.on('gameWon', (data) => {
             document.getElementById('nonHostWinText').textContent =
                 `Waiting for ${hostName || 'the host'} to start a new game…`;
         }
-    }, 3000);
-});
+    }, delayMs);
+}
 
 // Confetti for the win screen, in the winning team's colors
 let confettiFrame = null;
