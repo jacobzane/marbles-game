@@ -110,8 +110,10 @@
             // Created and resumed during the tap: phones only allow audio to start from a tap
             if (!state.audioCtx) state.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
             state.audioCtx.resume().catch(() => {});
+            if (window.Sound) window.Sound.setCallAudio(true); // iPhones: call audio, so the microphone can start
             state.localStream = await getMicrophone();
         } catch (err) {
+            if (window.Sound) window.Sound.setCallAudio(false);
             state.joining = false;
             renderControls();
             showToast(err && err.name === 'NotAllowedError'
@@ -144,6 +146,7 @@
         Object.keys(state.peers).forEach(closePeer);
         if (state.localStream) state.localStream.getTracks().forEach(t => t.stop());
         state.localStream = null;
+        if (window.Sound) window.Sound.setCallAudio(false);
         state.active = false;
         state.joining = false;
         state.muted = false;

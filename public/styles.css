@@ -2047,6 +2047,12 @@ body.debug-on .debug-panel {
     color: #7CFC9A;
 }
 
+.card-instruction-overlay .count-tip {
+    display: block;
+    color: #aab;
+    font-size: 0.75rem;
+}
+
 /* Small reminder on special cards */
 .card-hint {
     margin-top: 2px;

@@ -1,7 +1,7 @@
 // ============ SOUND EFFECTS ============
 // All sounds are made on the fly with the Web Audio API: no files to download.
-// Phones only allow audio after the first tap, so the engine wakes up on the first touch.
-// Note: on iPhones, the ring/silent switch mutes these sounds.
+// Phones only allow audio after a tap, so the engine wakes up (again, if needed) on every touch.
+// iPhones also pause it when the phone locks or you switch apps; the next tap wakes it back up.
 (function () {
     const MUTE_KEY = 'marblesSoundMuted';
     let ctx = null;
@@ -18,12 +18,37 @@
             master.gain.value = 0.5;
             master.connect(ctx.destination);
         }
-        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+        // 'suspended' before the first tap; 'interrupted' on iPhones after the phone locks
+        if (ctx.state !== 'running') ctx.resume().catch(() => {});
         return ctx;
     }
 
-    ['pointerdown', 'touchend', 'keydown'].forEach(evt =>
-        document.addEventListener(evt, ensureContext, { capture: true, passive: true }));
+    // iPhones (Safari 17+): play game sounds even when the ring/silent switch is on.
+    // Voice chat switches to call audio while it's on, so the microphone works.
+    let inCall = false;
+    function setCallAudio(on) {
+        inCall = on;
+        try {
+            if (navigator.audioSession) navigator.audioSession.type = on ? 'play-and-record' : 'playback';
+        } catch (err) { /* older phones: nothing to do */ }
+    }
+    setCallAudio(false);
+
+    function wakeAudio() {
+        const wasRunning = ctx && ctx.state === 'running';
+        const c = ensureContext();
+        if (!c || wasRunning) return;
+        // A silent blip during the tap finishes waking audio on iPhones
+        try {
+            const blip = c.createBufferSource();
+            blip.buffer = c.createBuffer(1, 1, 22050);
+            blip.connect(c.destination);
+            blip.start(0);
+        } catch (err) { /* ignore */ }
+    }
+
+    ['pointerdown', 'touchend', 'click', 'keydown'].forEach(evt =>
+        document.addEventListener(evt, wakeAudio, { capture: true, passive: true }));
 
     // One tone with a quick attack and a smooth fade
     function tone({ freq, freqEnd, type = 'sine', start = 0, duration = 0.15, volume = 0.3, attack = 0.005 }) {
@@ -174,5 +199,5 @@
     const gameScreen = document.getElementById('gameScreen');
     if (gameScreen) gameScreen.appendChild(button);
 
-    window.Sound = { play, setMuted, isMuted: () => muted };
+    window.Sound = { play, setMuted, isMuted: () => muted, setCallAudio, isInCall: () => inCall };
 })();

@@ -136,6 +136,7 @@ let animationSafetyTimer = null;
 let dealState = null; // { index }: the new card in your hand that is still flying in from the deck
 let turnGlowPlayerIndex = null; // Which player's turn glow to show (delayed for smooth animations)
 let turnGlowTimeout = null; // Timeout for delayed turn glow updates
+let moveCountMarble = null; // { owner, marbleId }: the marble whose move counts are showing
 // Moving marbles, ripples and flying cards live here so redrawing the board never wipes them
 const animLayer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 animLayer.setAttribute('pointer-events', 'none');
@@ -444,19 +445,21 @@ socket.on('gameStateUpdate', (state) => {
         }
     }
 
-    if (changes.length > 0) {
-        // Moving marbles are drawn by the animation layer until they land
-        queueAnimation(changes, isJokerPlay);
-    }
-    renderGame();
-
-    // Show the card that was just played, flying in from the player who played it
+    // The card that was just played: it is shown first, then the marble moves
+    let playedCard = null;
     if (splitStarted) {
         const card = gameState.players[splitStarted.player] && gameState.players[splitStarted.player].hand[splitStarted.cardIndex];
-        if (card) showPlayedCard(splitStarted.player, cardLabel(card), splitStarted.player === myPosition ? oldHandRects[splitStarted.cardIndex] : null);
+        if (card) playedCard = { seat: splitStarted.player, label: cardLabel(card), fromRect: splitStarted.player === myPosition ? oldHandRects[splitStarted.cardIndex] : null };
     } else if (latestMove && latestSeat && latestMove.action === 'played' && !oldPendingSplit) {
-        showPlayedCard(latestSeat, latestMove.card, latestSeat === myPosition ? oldHandRects[playedIndex] : null);
+        playedCard = { seat: latestSeat, label: latestMove.card, fromRect: latestSeat === myPosition ? oldHandRects[playedIndex] : null };
     }
+
+    if (changes.length > 0) {
+        // Moving marbles are drawn by the animation layer until they land
+        queueAnimation(changes, isJokerPlay, playedCard);
+    }
+    renderGame();
+    if (playedCard && changes.length === 0) showPlayedCard(playedCard.seat, playedCard.label, playedCard.fromRect);
 
     if (latestMove && latestMove.action === 'discarded' && latestSeat) {
         playDiscardAnimation(latestSeat);
@@ -2381,7 +2384,11 @@ function detectMarbleChanges(oldPositions, newPositions) {
 
 const marbleKey = c => `${c.player}-${c.marbleId}`;
 
+let animationRun = 0; // bumped on reset, so leftover callbacks from before it do nothing
+
 function resetAnimations() {
+    animationRun++;
+    moveCountMarble = null;
     animationQueue = [];
     currentAnimation = null;
     animationHidden = [];
@@ -2400,13 +2407,16 @@ function makeGhostMarble(change) {
     return el;
 }
 
-function queueAnimation(changes, isJoker) {
+// How long the played card is on show before its marble starts moving
+const CARD_LEAD_MS = 800;
+
+function queueAnimation(changes, isJoker, card = null) {
     // A marble already waiting in an earlier entry gets its stand-in when its own entry starts
     const busy = new Set();
     if (currentAnimation) currentAnimation.changes.forEach(c => busy.add(marbleKey(c)));
     animationQueue.forEach(e => e.changes.forEach(c => busy.add(marbleKey(c))));
 
-    const entry = { changes, isJoker, ghosts: {} };
+    const entry = { changes, isJoker, card, ghosts: {} };
     changes.forEach(c => {
         if (!busy.has(marbleKey(c))) entry.ghosts[marbleKey(c)] = makeGhostMarble(c);
     });
@@ -2435,10 +2445,13 @@ function runNextAnimation() {
     });
 
     let finished = false;
+    let leadTimer = null;
+    const run = animationRun;
     const finish = () => {
-        if (finished) return;
+        if (finished || run !== animationRun) return;
         finished = true;
         clearTimeout(animationSafetyTimer);
+        clearTimeout(leadTimer);
         Object.values(entry.ghosts).forEach(g => g.remove());
         animationHidden = animationHidden.filter(c => !entry.changes.includes(c));
         currentAnimation = null;
@@ -2447,7 +2460,13 @@ function runNextAnimation() {
     };
     // Never let a stuck animation freeze the game
     animationSafetyTimer = setTimeout(finish, 10000);
-    playMoveEntry(entry, finish);
+    if (entry.card) {
+        // First everyone sees the card, then the marble moves
+        showPlayedCard(entry.card.seat, entry.card.label, entry.card.fromRect);
+        leadTimer = setTimeout(() => { if (!finished && run === animationRun) playMoveEntry(entry, finish); }, CARD_LEAD_MS);
+    } else {
+        playMoveEntry(entry, finish);
+    }
 }
 
 // b was sitting where a landed
@@ -2587,6 +2606,15 @@ function seatEdgePoint(seat) {
     return { x: 880, y: 400, rot: -90 };
 }
 
+// Where a played card sits: in the gap between the deck (80x100 in the middle) and that player's side of the board
+function playedCardRestPoint(seat) {
+    const diff = (gameState.playerOrder.indexOf(seat) - gameState.playerOrder.indexOf(myPosition) + 4) % 4;
+    if (diff === 0) return { x: 400, y: 532 }; // below the deck and its card count
+    if (diff === 2) return { x: 400, y: 292 };
+    if (diff === 1) return { x: 312, y: 400 };
+    return { x: 488, y: 400 };
+}
+
 // Board units for a point on the screen
 function screenToBoard(x, y) {
     const ctm = gameBoard.getScreenCTM();
@@ -2594,7 +2622,7 @@ function screenToBoard(x, y) {
     return new DOMPoint(x, y).matrixTransform(ctm.inverse());
 }
 
-// The card someone just played flies from their side to the middle of the board for everyone to see
+// The card someone just played flies from their hand to beside the deck, on their side, for everyone to see
 function showPlayedCard(seat, label, fromRect) {
     if (!gameState || !label) return;
     const isJoker = /joker/i.test(label);
@@ -2609,7 +2637,8 @@ function showPlayedCard(seat, label, fromRect) {
     }
 
     const W = 70, H = 98;
-    const g = createSVGElement('g', { class: 'played-card' });
+    animLayer.querySelectorAll(`.played-card[data-seat="${seat}"]`).forEach(el => el.remove()); // one card per player at a time
+    const g = createSVGElement('g', { class: 'played-card', 'data-seat': seat });
     g.appendChild(createSVGElement('rect', {
         x: -W / 2, y: -H / 2, width: W, height: H, rx: 8,
         fill: '#ffffff', stroke: getPlayerColor(seat), 'stroke-width': 5
@@ -2630,23 +2659,23 @@ function showPlayedCard(seat, label, fromRect) {
     gameBoard.style.overflow = 'visible';
     sfx('play');
 
-    const flyMs = 450, holdMs = 1300, fadeMs = 400;
+    // It rests beside the deck, on the side of whoever played it
+    const rest = playedCardRestPoint(seat);
+    const flyMs = 450, holdMs = 1800, fadeMs = 400;
     const t0 = performance.now();
     function frame(now) {
         const t = now - t0;
-        // Rests just above the deck's card count
-        const restY = 392;
-        let x = 400, y = restY, rot = 0, scale = 1.15, opacity = 1;
+        let x = rest.x, y = rest.y, rot = 0, scale = 1, opacity = 1;
         if (t < flyMs) {
             const p = 1 - Math.pow(1 - t / flyMs, 3);
-            x = start.x + (400 - start.x) * p;
-            y = start.y + (restY - start.y) * p;
+            x = start.x + (rest.x - start.x) * p;
+            y = start.y + (rest.y - start.y) * p;
             rot = start.rot * (1 - p);
-            scale = 0.7 + 0.45 * p;
+            scale = 0.7 + 0.3 * p;
         } else if (t > flyMs + holdMs) {
             const p = Math.min((t - flyMs - holdMs) / fadeMs, 1);
             opacity = 1 - p;
-            scale = 1.15 - 0.15 * p;
+            scale = 1 - 0.1 * p;
         }
         g.setAttribute('transform', `translate(${x}, ${y}) rotate(${rot}) scale(${scale})`);
         g.setAttribute('opacity', opacity);
@@ -3137,6 +3166,7 @@ function renderBoard() {
     svg.appendChild(deckCountText);
 
     drawActionableRings();
+    drawMoveCounts();
     if (window.voiceChat) window.voiceChat.decorateBoard();
     svg.appendChild(animLayer);
 }
@@ -3431,6 +3461,7 @@ function renderBoardWithHiddenMarbles(hiddenMarbles) {
     });
     deckCountText.textContent = `${deckCount} cards`;
     svg.appendChild(deckCountText);
+    drawMoveCounts();
     if (window.voiceChat) window.voiceChat.decorateBoard();
     svg.appendChild(animLayer);
 }
@@ -3526,6 +3557,7 @@ function onCardClick(cardIndex) {
         showToast(`It's ${name}'s turn. Yours is coming!`);
         return;
     }
+    moveCountMarble = null;
 
     if (splitMoveState && splitMoveState.awaitingSecondMarble) {
         if (selectedCard === cardIndex) {
@@ -3584,6 +3616,14 @@ function onCardClick(cardIndex) {
 }
 
 function onMarbleClick(marbleOwner, marbleId) {
+    // When you aren't choosing a move, tapping a marble counts the spaces around it
+    const choosingMove = isMyTurnNow() && (selectedCard !== null || splitMoveState || homeChoiceState);
+    const tapped = gameState.players[marbleOwner] && gameState.players[marbleOwner].marbles[marbleId];
+    if (!choosingMove && tapped && tapped.location !== 'start') {
+        toggleMoveCounts(marbleOwner, marbleId);
+        return;
+    }
+
     // Block interactions during animations
     if (isAnimating) return;
 
@@ -4150,11 +4190,83 @@ function updateStatusLine() {
             : '<strong>Your turn!</strong> Tap a card.';
     } else {
         const partner = getTeammate(myPosition) === current ? ' (your partner)' : '';
-        now = `Waiting for <span style="color:${getPlayerColor(current)}">${escapeHtml(playerName(current))}</span>${partner}…`;
+        now = `Waiting for <span style="color:${getPlayerColor(current)}">${escapeHtml(playerName(current))}</span>${partner}…`
+            + ' <span class="count-tip">Tap a marble to count spaces.</span>';
     }
     el.classList.add('status-mode');
     el.innerHTML = (lastMoveText ? `<div class="last-move">${escapeHtml(lastMoveText)}</div>` : '') + `<div>${now}</div>`;
 }
+
+// ============ MOVE COUNTS ============
+// Tap any marble when you aren't choosing a move (no card picked, or not your turn) and every
+// space shows how many moves away it is: most of the board ahead, the rest behind (in red),
+// plus that marble's own finish spaces. A marble sitting on a space hides its number.
+
+const COUNT_AHEAD = 50;  // about 70% of the 72 spaces
+const COUNT_BEHIND = 21; // the other 30%
+
+function toggleMoveCounts(owner, marbleId) {
+    const same = moveCountMarble && moveCountMarble.owner === owner && moveCountMarble.marbleId === marbleId;
+    moveCountMarble = same ? null : { owner, marbleId };
+    sfx('select');
+    renderBoard();
+}
+
+function drawMoveCounts() {
+    if (!moveCountMarble || !gameState) return;
+    const { owner, marbleId } = moveCountMarble;
+    const marble = gameState.players[owner] && gameState.players[owner].marbles[marbleId];
+    if (!marble || marble.location === 'start') { moveCountMarble = null; return; }
+
+    const layer = createSVGElement('g', { class: 'move-counts', 'pointer-events': 'none' });
+    const rotationOffset = getRotationOffset();
+    const label = (point, n, behind, backdrop) => {
+        if (backdrop) layer.appendChild(createSVGElement('circle', { cx: point.x, cy: point.y, r: 13, fill: '#ffffff', opacity: 0.9 }));
+        const text = createSVGElement('text', {
+            x: point.x, y: point.y + 0.5,
+            'text-anchor': 'middle', 'dominant-baseline': 'central',
+            'font-size': n < 10 ? 17 : 14, 'font-weight': 'bold',
+            fill: behind ? '#c62828' : '#1a237e'
+        });
+        text.textContent = n;
+        layer.appendChild(text);
+    };
+
+    // Finish spaces, counted from where the marble is
+    const homeEntry = gameState.board[owner].homeEntry;
+    const toHomeEntry = marble.location === 'track' ? (homeEntry - marble.position + 72) % 72 : null;
+    for (let k = 0; k < 5; k++) {
+        if (isHomePositionOccupied(owner, k)) continue;
+        let n;
+        if (marble.location === 'home') n = k > marble.position ? k - marble.position : null;
+        else n = toHomeEntry + k + 1;
+        if (n) label(getMarbleVisualPosition('home', k, owner), n, false, true);
+    }
+
+    // Track spaces ahead and behind
+    if (marble.location === 'track') {
+        const put = (offset, behind) => {
+            const pos = (marble.position + (behind ? -offset : offset) + 72) % 72;
+            if (getMarbleOnTrack(pos)) return;
+            label(getSquarePosition(pos, 400, 400, 680, rotationOffset), offset, behind, false);
+        };
+        for (let i = 1; i <= COUNT_AHEAD; i++) put(i, false);
+        for (let i = 1; i <= COUNT_BEHIND; i++) put(i, true);
+    }
+
+    // A ring around the marble being counted from
+    const at = getMarbleVisualPosition(marble.location, marble.position, owner);
+    layer.appendChild(createSVGElement('circle', { cx: at.x, cy: at.y, r: 18, fill: 'none', stroke: '#ffffff', 'stroke-width': 3 }));
+    gameBoard.appendChild(layer);
+}
+
+// Tapping anywhere else on the board hides the counts
+gameBoard.addEventListener('click', (e) => {
+    if (!moveCountMarble) return;
+    if (e.target.closest && e.target.closest('.marble-hit-area')) return;
+    moveCountMarble = null;
+    renderBoard();
+});
 
 // ============ TOUCH ASSIST ============
 // On a phone the board is small (spaces are ~18px apart), so taps often miss.
