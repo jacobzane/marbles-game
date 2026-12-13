@@ -992,6 +992,7 @@ function updateLobbyDisplay() {
 // Seat cards in the waiting room and lobby, grouped by team
 function renderSeatCards(idPrefix) {
     const canMove = !gameState.gameStarted && myPosition && myPosition !== 'Seat1';
+    const hostBeforeStart = !gameState.gameStarted && myPosition === 'Seat1';
     for (let i = 1; i <= 4; i++) {
         const position = `Seat${i}`;
         const nameEl = document.getElementById(`${idPrefix}${i}`);
@@ -1003,17 +1004,35 @@ function renderSeatCards(idPrefix) {
         card.classList.toggle('me', position === myPosition);
         card.classList.toggle('can-move', movable);
         card.classList.toggle('away', !!(player && player.disconnected));
+        card.classList.toggle('bot', !!(player && player.isBot));
+        card.classList.toggle('can-add-bot', !player && hostBeforeStart);
         if (player) {
             let html = escapeHtml(player.name);
             if (position === myPosition) html += ' <span class="seat-tag">You</span>';
             if (position === 'Seat1') html += ' <span class="seat-tag host">Host</span>';
+            if (player.isBot) html += ' <span class="seat-tag bot">Computer</span>';
             if (player.disconnected) html += ' <span class="seat-tag away">away</span>';
+            if (player.isBot && hostBeforeStart) {
+                html += ` <button type="button" class="seat-action remove-bot" data-remove-bot="${position}" aria-label="Remove ${escapeHtml(player.name)}">✕</button>`;
+            }
             nameEl.innerHTML = html;
+        } else if (hostBeforeStart) {
+            nameEl.innerHTML = `<button type="button" class="seat-action add-bot" data-add-bot="${position}">🤖 Add computer</button>`;
         } else {
             nameEl.textContent = movable ? 'Tap to sit here' : 'Empty seat';
         }
     }
 }
+
+// Host: fill an empty seat with a computer player, or take one out
+document.addEventListener('click', (e) => {
+    const add = e.target.closest('[data-add-bot]');
+    const remove = e.target.closest('[data-remove-bot]');
+    if (!add && !remove) return;
+    sfx('select');
+    if (add) socket.emit('addBot', { position: add.dataset.addBot });
+    else socket.emit('removeBot', { position: remove.dataset.removeBot });
+});
 
 // Tap an empty seat (before the game starts) to move there
 document.addEventListener('click', (e) => {
@@ -1048,7 +1067,7 @@ function updateWaitingRoom() {
     const hint = document.getElementById('seatMoveHint');
     if (hint) {
         hint.textContent = myPosition === 'Seat1'
-            ? 'Partners sit across from each other: Team 1 vs Team 2.'
+            ? 'Partners sit across from each other. Not enough friends? Tap "Add computer" on an empty seat.'
             : 'Partners sit across from each other. Tap an empty seat to switch teams.';
     }
 }

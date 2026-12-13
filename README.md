@@ -37,9 +37,17 @@ The host taps **Start a new game**, then **📨 Invite friends** and sends the l
 
 Players can tap an empty seat in the waiting room to change teams before the game starts. If someone's phone locks or they reload, they go back to their seat on their own.
 
-Sound effects can be turned off with the 🔊 button. On iPhones, sounds also stay off while the side silent switch is on.
+Sound effects can be turned off with the 🔊 button. On iPhones with iOS 17 or newer they play even with the silent switch on; on older iPhones the silent switch mutes them.
 
 Add `?debug` to the address to show the debug panel.
+
+## Computer players
+
+Short on players? In the waiting room the host taps **🤖 Add computer** on any empty seat, and **✕** takes one out again. Computer players (Bot Ann, Bot Ben, Bot Cal, Bot Dee) run on the game server, play by the same rules (their moves go through the same checks as everyone else's) and wait a few seconds before each move so everyone can follow along.
+
+- A friend who opens the invite link after the seats are full takes over a computer player's seat.
+- Computer players pause while no person is connected and carry on when someone comes back. A table with only computer players left is closed, as is one nobody has been back to for 30 minutes.
+- `bots.js` has the code. They try every move their cards allow on a scratch copy of the board and pick the one that leaves their team furthest ahead.
 
 ## Voice chat
 

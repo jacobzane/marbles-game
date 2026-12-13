@@ -1907,6 +1907,45 @@ body:has(#gameScreen.active) {
     margin-top: 4px;
 }
 
+/* Computer players */
+.seat-tag.bot {
+    background: #9fa8da;
+}
+
+.seat-card.can-add-bot {
+    opacity: 1;
+}
+
+.seat-action {
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: bold;
+    border: none;
+    border-radius: 999px;
+    cursor: pointer;
+    vertical-align: middle;
+}
+
+.seat-action.add-bot {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    padding: 8px 14px;
+}
+
+.seat-action.add-bot:active {
+    transform: scale(0.96);
+}
+
+.seat-action.remove-bot {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.18);
+    width: 28px;
+    height: 28px;
+    margin-left: 4px;
+    padding: 0;
+}
+
 .waiting-room .waiting-message {
     margin-bottom: 16px;
 }

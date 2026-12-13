@@ -91,6 +91,78 @@ let disconnectionTimeouts = {};  // Map of `${tableId}-${position}` -> timeout
 
 const SEATS = ['Seat1', 'Seat2', 'Seat3', 'Seat4'];
 
+// Computer players (see bots.js). They play through the same functions people's moves go through.
+const createBots = require('./bots');
+const bots = createBots({
+  getTable: (id) => tables[id],
+  allTables: () => Object.values(tables),
+  isSocketLive: (socketId) => !!(socketId && io.sockets.sockets.get(socketId)),
+  emitState: (gameState) => io.to(gameState.id).emit('gameStateUpdate', gameState),
+  closeTable: (gameState) => closeTable(gameState),
+  logError: (context, err) => logError(context, err),
+  getCardValue: (card) => getCardValue(card),
+  getTeammate: (gameState, player) => getTeammate(gameState, player),
+  getControllableMarbles: (gameState, position) => getControllableMarbles(gameState, position),
+  countMoveableMarbles: (...args) => countMoveableMarbles(...args),
+  wouldBeFinishedAfterMove: (...args) => wouldBeFinishedAfterMove(...args),
+  processCardPlay: (...args) => processCardPlay(...args),
+  moveForward: (...args) => moveForward(...args),
+  moveBackwards: (...args) => moveBackwards(...args),
+  undoPendingSplit: (gameState) => undoPendingSplit(gameState),
+  handlePlayCard: (...args) => handlePlayCard(...args),
+  handlePartialMove: (...args) => handlePartialMove(...args),
+  handleCompleteSplitMove: (...args) => handleCompleteSplitMove(...args),
+  handleDiscardCard: (...args) => handleDiscardCard(...args)
+});
+
+// Seat a computer player (before the game starts)
+function seatBot(gameState, position) {
+  gameState.players[position] = {
+    socketId: null,
+    clientId: null,
+    name: bots.nextName(gameState),
+    position,
+    hand: [],
+    marbles: {},
+    discardPile: [],
+    disconnected: false,
+    isBot: true
+  };
+  for (let i = 0; i < 5; i++) {
+    gameState.players[position].marbles[`marble${i}`] = { location: 'start', position: i };
+    gameState.board[position].start[i].marble = position;
+  }
+  gameState.playerOrder.push(position);
+}
+
+// Close a table for everyone at it
+function closeTable(gameState) {
+  const tableId = gameState.id;
+  if (tables[tableId] !== gameState) return;
+  bots.stop(gameState);
+  io.to(tableId).emit('tableClosed');
+  for (let pos in gameState.players) {
+    const player = gameState.players[pos];
+    if (player.socketId) {
+      delete playerToTable[player.socketId];
+      const sock = io.sockets.sockets.get(player.socketId);
+      if (sock) sock.leave(tableId);
+    }
+  }
+  for (let key in disconnectionTimeouts) {
+    if (key.startsWith(tableId + '-')) {
+      clearTimeout(disconnectionTimeouts[key]);
+      delete disconnectionTimeouts[key];
+    }
+  }
+  if (turnSkipTimers[tableId]) {
+    clearTimeout(turnSkipTimers[tableId]);
+    delete turnSkipTimers[tableId];
+  }
+  delete tables[tableId];
+  io.emit('tableListUpdated');
+}
+
 // Short code for invite links. No 0/O/1/I/L so it can be read out loud without confusion.
 function makeInviteCode() {
   const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -1030,6 +1102,7 @@ function startGame(gameState, startingPlayer) {
   }
 
   io.to(gameState.id).emit('gameStarted', gameState);
+  bots.kick(gameState);
 }
 
 io.on('connection', (socket) => {
@@ -1146,7 +1219,7 @@ io.on('connection', (socket) => {
           seats[seat] = t.players[seat].name;
           // Check actual socket liveness (handles refresh race condition)
           const existingSocket = io.sockets.sockets.get(t.players[seat].socketId);
-          disconnectedSeats[seat] = t.players[seat].disconnected || !existingSocket;
+          disconnectedSeats[seat] = !t.players[seat].isBot && (t.players[seat].disconnected || !existingSocket);
         } else {
           seats[seat] = null;
           disconnectedSeats[seat] = false;
@@ -1259,6 +1332,8 @@ io.on('connection', (socket) => {
           delete playerToTable[existingPlayer.socketId];
         }
 
+        if (existingPlayer.isBot) console.log(`[BOTS] ${playerName} took over ${existingPlayer.name}'s seat (${position})`);
+        existingPlayer.isBot = false; // a person taking a computer player's seat plays it from here on
         existingPlayer.socketId = socket.id;
         existingPlayer.name = playerName;
         existingPlayer.disconnected = false;
@@ -1286,7 +1361,9 @@ io.on('connection', (socket) => {
         socket.emit('joinSuccess', { position, gameState });
         io.to(tableId).emit('playerReconnected', { position, playerName });
         io.to(tableId).emit('gameStateUpdate', gameState);
+        if (!gameState.gameStarted) io.to(tableId).emit('waitingRoomUpdate', gameState);
         io.emit('tableListUpdated');
+        bots.kick(gameState); // computer players carry on once someone is back
         return;
       } else {
         socket.emit('joinError', 'Position already taken');
@@ -1434,6 +1511,40 @@ io.on('connection', (socket) => {
     io.emit('tableListUpdated');
   });
 
+  // Host: put a computer player in an empty seat (the one tapped, or the next free one)
+  socket.on('addBot', (data) => {
+    const gameState = getTableForSocket(socket.id);
+    if (!gameState || gameState.gameStarted) return;
+    if (getPositionForSocket(socket.id) !== 'Seat1') {
+      socket.emit('error', 'Only the host can add computer players');
+      return;
+    }
+    const wanted = data && data.position;
+    const position = SEATS.includes(wanted) && !gameState.players[wanted] ? wanted : SEATS.find(pos => !gameState.players[pos]);
+    if (!position) return;
+    seatBot(gameState, position);
+    console.log(`[BOTS] ${gameState.players[position].name} sat down at ${gameState.id} (${position})`);
+    io.to(gameState.id).emit('gameStateUpdate', gameState);
+    io.to(gameState.id).emit('waitingRoomUpdate', gameState);
+    if (Object.keys(gameState.players).length === 4) enterLobby(gameState);
+    io.emit('tableListUpdated');
+  });
+
+  // Host: take a computer player out of its seat (before the game starts)
+  socket.on('removeBot', (data) => {
+    const gameState = getTableForSocket(socket.id);
+    if (!gameState || gameState.gameStarted) return;
+    if (getPositionForSocket(socket.id) !== 'Seat1') return;
+    const position = data && data.position;
+    if (!SEATS.includes(position) || !bots.isBot(gameState, position)) return;
+    delete gameState.players[position];
+    gameState.playerOrder = gameState.playerOrder.filter(p => p !== position);
+    for (let i = 0; i < 5; i++) gameState.board[position].start[i].marble = null;
+    io.to(gameState.id).emit('waitingRoomUpdate', gameState);
+    io.to(gameState.id).emit('gameStateUpdate', gameState);
+    io.emit('tableListUpdated');
+  });
+
   // Lets the current player's screen say "no moves possible" using the real rules
   socket.on('checkCanPlay', () => {
     const gameState = getTableForSocket(socket.id);
@@ -1462,9 +1573,9 @@ io.on('connection', (socket) => {
     delete playerToTable[socket.id];
     socket.leave(tableId);
 
-    // If table is empty, clean it up
-    if (Object.keys(gameState.players).length === 0) {
-      delete tables[tableId];
+    // If no people are left (only computer players, or nobody), clean it up
+    if (!bots.hasPeople(gameState)) {
+      closeTable(gameState);
     } else {
       io.to(tableId).emit('waitingRoomUpdate', gameState);
       io.to(tableId).emit('gameStateUpdate', gameState);
@@ -1502,188 +1613,16 @@ io.on('connection', (socket) => {
   socket.on('partialMove', (data) => {
     const gameState = getTableForSocket(socket.id);
     if (!gameState) return;
-    if (gameState.gameOver) return; // the game has been won
-
-    const { position, cardIndex, cardType, moveData } = data;
-
-    const currentPlayer = gameState.playerOrder[gameState.currentPlayerIndex];
-    console.log(`[partialMove] Attempt by ${position}, currentPlayer is ${currentPlayer}, cardType ${cardType}`);
-
-    if (position !== currentPlayer) {
-      console.log(`[partialMove] REJECTED - Not your turn. ${position} tried but it's ${currentPlayer}'s turn`);
-      logTurnState(gameState, 'partialMove-rejected');
-      socket.emit('error', 'Not your turn');
-      return;
-    }
-
-    const player = gameState.players[position];
-    if (!player || cardIndex < 0 || cardIndex >= player.hand.length) {
-      socket.emit('error', 'Invalid card selection');
-      return;
-    }
-
-    const marbleOwner = moveData.marbleOwner || position;
-
-    if (!canControlMarble(gameState, position, marbleOwner)) {
-      socket.emit('error', 'Cannot move that marble');
-      return;
-    }
-
-    if (cardType === 7) {
-      const willFinishAfterMove = wouldBeFinishedAfterMove(gameState, marbleOwner, moveData.marbleId, moveData.enterHome);
-      const moveableCount = countMoveableMarbles(gameState, position, willFinishAfterMove);
-      if (moveableCount === 1 && moveData.spaces !== 7) {
-        socket.emit('error', 'Only 1 marble can move - must use all 7 spaces');
-        return;
-      }
-    }
-
-    // Starting a split again replaces any unfinished one
-    if (gameState.pendingSplitMove && gameState.pendingSplitMove.player === position) {
-      undoPendingSplit(gameState);
-    }
-    snapshotForSplit(gameState);
-
-    // Reset landing effects before processing
-    gameState.currentMoveLandingEffects = [];
-    const result = moveForward(gameState, marbleOwner, moveData, moveData.spaces);
-    if (!result.success) delete splitSnapshots[gameState.id];
-
-    if (result.success) {
-      const totalSpaces = cardType === 7 ? 7 : 9;
-      const remainingSpaces = totalSpaces - moveData.spaces;
-
-      // If used all spaces (for 7 card), complete immediately
-      if (remainingSpaces === 0) {
-        const card = player.hand.splice(cardIndex, 1)[0];
-        player.discardPile.push(card);
-        addMoveToLog(gameState, position, card, 'played', gameState.currentMoveLandingEffects);
-        dealCards(gameState, position, 1);
-
-        gameState.pendingSplitMove = null;
-        delete splitSnapshots[gameState.id];
-
-        if (checkWinCondition(gameState, position)) {
-          const teammate = getTeammate(gameState, position);
-
-          if (checkWinCondition(gameState, teammate)) {
-            io.to(gameState.id).emit('gameStateUpdate', gameState);
-            const name1 = gameState.players[position].name;
-            const name2 = gameState.players[teammate].name;
-            gameState.gameOver = { winner: `${name1} and ${name2}`, seats: [position, teammate] };
-            io.to(gameState.id).emit('gameWon', {
-              winner: `${name1} and ${name2}`,
-            seats: [position, teammate]
-            });
-            return;
-          }
-        }
-
-        nextTurn(gameState);
-        io.to(gameState.id).emit('gameStateUpdate', gameState);
-        socket.emit('splitMoveComplete');
-        return;
-      }
-
-      // Store pending split move state
-      gameState.pendingSplitMove = {
-        player: position,
-        cardIndex: cardIndex,
-        cardType: cardType,
-        firstMove: moveData,
-        remainingSpaces: remainingSpaces,
-        firstPhaseLandingEffects: [...gameState.currentMoveLandingEffects]
-      };
-
-      io.to(gameState.id).emit('gameStateUpdate', gameState);
-      socket.emit('partialMoveSuccess', {
-        remainingSpaces,
-        cardType,
-        playerFinished: isPlayerFinished(gameState, position)
-      });
-    } else {
-      socket.emit('error', result.message);
-    }
+    handlePartialMove(gameState, data, (event, payload) => socket.emit(event, payload));
+    bots.kick(gameState);
   });
 
   // Handle completing a split move (second part of 7/9)
   socket.on('completeSplitMove', (data) => {
     const gameState = getTableForSocket(socket.id);
     if (!gameState) return;
-    if (gameState.gameOver) return; // the game has been won
-
-    const { position, moveData } = data;
-
-    const currentPlayer = gameState.playerOrder[gameState.currentPlayerIndex];
-    console.log(`[completeSplitMove] Attempt by ${position}, currentPlayer is ${currentPlayer}`);
-
-    if (position !== currentPlayer) {
-      console.log(`[completeSplitMove] REJECTED - Not your turn. ${position} tried but it's ${currentPlayer}'s turn`);
-      logTurnState(gameState, 'completeSplitMove-rejected');
-      socket.emit('error', 'Not your turn');
-      return;
-    }
-
-    if (!gameState.pendingSplitMove || gameState.pendingSplitMove.player !== position) {
-      console.log(`[completeSplitMove] REJECTED - No pending split move for ${position}`);
-      socket.emit('error', 'No pending split move');
-      return;
-    }
-
-    const pending = gameState.pendingSplitMove;
-    const player = gameState.players[position];
-
-    const marbleOwner = moveData.marbleOwner || position;
-
-    if (!canControlMarble(gameState, position, marbleOwner)) {
-      socket.emit('error', 'Cannot move that marble');
-      return;
-    }
-
-    const firstMarbleOwner = pending.firstMove.marbleOwner || position;
-    if (marbleOwner === firstMarbleOwner && moveData.marbleId === pending.firstMove.marbleId) {
-      socket.emit('error', 'Must use a different marble');
-      return;
-    }
-
-    gameState.currentMoveLandingEffects = [...pending.firstPhaseLandingEffects];
-    let result;
-    if (pending.cardType === 7) {
-      result = moveForward(gameState, marbleOwner, moveData, pending.remainingSpaces);
-    } else {
-      result = moveBackwards(gameState, marbleOwner, moveData, pending.remainingSpaces);
-    }
-
-    if (result.success) {
-      const card = player.hand.splice(pending.cardIndex, 1)[0];
-      player.discardPile.push(card);
-      addMoveToLog(gameState, position, card, 'played', gameState.currentMoveLandingEffects);
-      dealCards(gameState, position, 1);
-
-      gameState.pendingSplitMove = null;
-      delete splitSnapshots[gameState.id];
-
-      if (checkWinCondition(gameState, position)) {
-        const teammate = getTeammate(gameState, position);
-
-        if (checkWinCondition(gameState, teammate)) {
-          io.to(gameState.id).emit('gameStateUpdate', gameState);
-          const name1 = gameState.players[position].name;
-          const name2 = gameState.players[teammate].name;
-          gameState.gameOver = { winner: `${name1} and ${name2}`, seats: [position, teammate] };
-          io.to(gameState.id).emit('gameWon', {
-            winner: `${name1} and ${name2}`,
-            seats: [position, teammate]
-          });
-          return;
-        }
-      }
-
-      nextTurn(gameState);
-      io.to(gameState.id).emit('gameStateUpdate', gameState);
-    } else {
-      socket.emit('error', result.message);
-    }
+    handleCompleteSplitMove(gameState, data, (event, payload) => socket.emit(event, payload));
+    bots.kick(gameState);
   });
 
   // Take back the first half of a 7 or 9 split
@@ -1705,112 +1644,15 @@ io.on('connection', (socket) => {
   socket.on('playCard', (data) => {
     const gameState = getTableForSocket(socket.id);
     if (!gameState) return;
-    if (gameState.gameOver) return; // the game has been won
-
-    const { position, cardIndex, moveData } = data;
-
-    const currentPlayer = gameState.playerOrder[gameState.currentPlayerIndex];
-    console.log(`[playCard] Attempt by ${position}, currentPlayer is ${currentPlayer}, index ${gameState.currentPlayerIndex}`);
-
-    if (position !== currentPlayer) {
-      console.log(`[playCard] REJECTED - Not your turn. ${position} tried to play but it's ${currentPlayer}'s turn`);
-      logTurnState(gameState, 'playCard-rejected');
-      socket.emit('error', 'Not your turn');
-      return;
-    }
-
-    // Playing a different card abandons an unfinished split, which puts its first half back
-    undoPendingSplit(gameState);
-
-    const player = gameState.players[position];
-    if (!player || cardIndex < 0 || cardIndex >= player.hand.length) {
-      socket.emit('error', 'Invalid card selection');
-      return;
-    }
-
-    const card = player.hand[cardIndex];
-    console.log(`[playCard] ${position} playing ${card.value} of ${card.suit}`);
-
-    gameState.currentMoveLandingEffects = [];
-    gameState.lastPlayedCard = card.value;
-    const result = processCardPlay(gameState, position, card, moveData);
-
-    if (result.success) {
-      player.hand.splice(cardIndex, 1);
-      player.discardPile.push(card);
-      addMoveToLog(gameState, position, card, 'played', gameState.currentMoveLandingEffects);
-      dealCards(gameState, position, 1);
-
-      if (checkWinCondition(gameState, position)) {
-        const teammate = getTeammate(gameState, position);
-
-        if (checkWinCondition(gameState, teammate)) {
-          io.to(gameState.id).emit('gameStateUpdate', gameState);
-          const name1 = gameState.players[position].name;
-          const name2 = gameState.players[teammate].name;
-          gameState.gameOver = { winner: `${name1} and ${name2}`, seats: [position, teammate] };
-          io.to(gameState.id).emit('gameWon', {
-            winner: `${name1} and ${name2}`,
-            seats: [position, teammate]
-          });
-          return;
-        }
-      }
-
-      nextTurn(gameState);
-      logTurnState(gameState, 'playCard-afterTurn');
-      io.to(gameState.id).emit('gameStateUpdate', gameState);
-    } else {
-      socket.emit('error', result.message);
-    }
+    handlePlayCard(gameState, data, (event, payload) => socket.emit(event, payload));
+    bots.kick(gameState);
   });
 
   socket.on('discardCard', (data) => {
     const gameState = getTableForSocket(socket.id);
     if (!gameState) return;
-    if (gameState.gameOver) return; // the game has been won
-
-    const { position, cardIndex } = data;
-
-    const currentPlayer = gameState.playerOrder[gameState.currentPlayerIndex];
-    console.log(`[discardCard] Attempt by ${position}, currentPlayer is ${currentPlayer}`);
-
-    if (position !== currentPlayer) {
-      console.log(`[discardCard] REJECTED - Not your turn. ${position} tried but it's ${currentPlayer}'s turn`);
-      logTurnState(gameState, 'discardCard-rejected');
-      socket.emit('error', 'Not your turn');
-      return;
-    }
-
-    const player = gameState.players[position];
-    if (!player || cardIndex < 0 || cardIndex >= player.hand.length) {
-      socket.emit('error', 'Invalid card');
-      return;
-    }
-
-    if (gameState.pendingSplitMove && gameState.pendingSplitMove.player === position) {
-      undoPendingSplit(gameState);
-      io.to(gameState.id).emit('gameStateUpdate', gameState);
-    }
-
-    if (hasLegalPlay(gameState, position)) {
-      console.log(`[discardCard] REJECTED - ${position} has a legal play available`);
-      socket.emit('error', 'You have a legal play available - you must play a card');
-      return;
-    }
-
-    const card = player.hand.splice(cardIndex, 1)[0];
-    console.log(`[discardCard] ${position} discarding ${card.value} of ${card.suit} (no legal plays available)`);
-    player.discardPile.push(card);
-    addMoveToLog(gameState, position, card, 'discarded', []);
-    dealCards(gameState, position, 1);
-    gameState.lastPlayedCard = null;
-
-    gameState.pendingSplitMove = null;
-
-    nextTurn(gameState);
-    logTurnState(gameState, 'discardCard-afterTurn');
-    io.to(gameState.id).emit('gameStateUpdate', gameState);
+    handleDiscardCard(gameState, data, (event, payload) => socket.emit(event, payload));
+    bots.kick(gameState);
   });
 
   // ============ HOST CONTROLS ============
@@ -1827,6 +1669,7 @@ io.on('connection', (socket) => {
     }
 
     // Reset game state but keep players
+    bots.stop(gameState);
     gameState.board = initializeBoard();
     gameState.deck = [];
     gameState.discardPile = [];
@@ -1871,28 +1714,7 @@ io.on('connection', (socket) => {
     }
 
     // Notify all players and clean up
-    io.to(tableId).emit('tableClosed');
-
-    // Remove all player mappings
-    for (let pos in gameState.players) {
-      const player = gameState.players[pos];
-      if (player.socketId) {
-        delete playerToTable[player.socketId];
-        const sock = io.sockets.sockets.get(player.socketId);
-        if (sock) sock.leave(tableId);
-      }
-    }
-
-    // Clear any disconnection timeouts for this table
-    for (let key in disconnectionTimeouts) {
-      if (key.startsWith(tableId + '-')) {
-        clearTimeout(disconnectionTimeouts[key]);
-        delete disconnectionTimeouts[key];
-      }
-    }
-
-    delete tables[tableId];
-    io.emit('tableListUpdated');
+    closeTable(gameState);
   });
 
   // ============ DISCONNECT ============
@@ -1936,8 +1758,8 @@ io.on('connection', (socket) => {
                 io.to(tableId).emit('playerRemoved', { position, playerName });
                 io.to(tableId).emit('gameStateUpdate', tables[tableId]);
 
-                if (Object.keys(tables[tableId].players).length === 0) {
-                  delete tables[tableId];
+                if (!bots.hasPeople(tables[tableId])) {
+                  closeTable(tables[tableId]);
                 }
                 io.emit('tableListUpdated');
               }
@@ -1962,6 +1784,299 @@ io.on('connection', (socket) => {
     delete playerToTable[socket.id];
   });
 });
+
+// ============ PLAYING CARDS ============
+// Shared by people (through their socket) and computer players. `reply` sends a message
+// back to whoever made the move; everything the whole table sees goes out from here.
+
+function handlePartialMove(gameState, data, reply) {
+  if (gameState.gameOver) return; // the game has been won
+
+  const { position, cardIndex, cardType, moveData } = data;
+
+  const currentPlayer = gameState.playerOrder[gameState.currentPlayerIndex];
+  console.log(`[partialMove] Attempt by ${position}, currentPlayer is ${currentPlayer}, cardType ${cardType}`);
+
+  if (position !== currentPlayer) {
+    console.log(`[partialMove] REJECTED - Not your turn. ${position} tried but it's ${currentPlayer}'s turn`);
+    logTurnState(gameState, 'partialMove-rejected');
+    reply('error', 'Not your turn');
+    return;
+  }
+
+  const player = gameState.players[position];
+  if (!player || cardIndex < 0 || cardIndex >= player.hand.length) {
+    reply('error', 'Invalid card selection');
+    return;
+  }
+
+  const marbleOwner = moveData.marbleOwner || position;
+
+  if (!canControlMarble(gameState, position, marbleOwner)) {
+    reply('error', 'Cannot move that marble');
+    return;
+  }
+
+  if (cardType === 7) {
+    const willFinishAfterMove = wouldBeFinishedAfterMove(gameState, marbleOwner, moveData.marbleId, moveData.enterHome);
+    const moveableCount = countMoveableMarbles(gameState, position, willFinishAfterMove);
+    if (moveableCount === 1 && moveData.spaces !== 7) {
+      reply('error', 'Only 1 marble can move - must use all 7 spaces');
+      return;
+    }
+  }
+
+  // Starting a split again replaces any unfinished one
+  if (gameState.pendingSplitMove && gameState.pendingSplitMove.player === position) {
+    undoPendingSplit(gameState);
+  }
+  snapshotForSplit(gameState);
+
+  // Reset landing effects before processing
+  gameState.currentMoveLandingEffects = [];
+  const result = moveForward(gameState, marbleOwner, moveData, moveData.spaces);
+  if (!result.success) delete splitSnapshots[gameState.id];
+
+  if (result.success) {
+    const totalSpaces = cardType === 7 ? 7 : 9;
+    const remainingSpaces = totalSpaces - moveData.spaces;
+
+    // If used all spaces (for 7 card), complete immediately
+    if (remainingSpaces === 0) {
+      const card = player.hand.splice(cardIndex, 1)[0];
+      player.discardPile.push(card);
+      addMoveToLog(gameState, position, card, 'played', gameState.currentMoveLandingEffects);
+      dealCards(gameState, position, 1);
+
+      gameState.pendingSplitMove = null;
+      delete splitSnapshots[gameState.id];
+
+      if (checkWinCondition(gameState, position)) {
+        const teammate = getTeammate(gameState, position);
+
+        if (checkWinCondition(gameState, teammate)) {
+          io.to(gameState.id).emit('gameStateUpdate', gameState);
+          const name1 = gameState.players[position].name;
+          const name2 = gameState.players[teammate].name;
+          gameState.gameOver = { winner: `${name1} and ${name2}`, seats: [position, teammate] };
+          io.to(gameState.id).emit('gameWon', {
+            winner: `${name1} and ${name2}`,
+          seats: [position, teammate]
+          });
+          return;
+        }
+      }
+
+      nextTurn(gameState);
+      io.to(gameState.id).emit('gameStateUpdate', gameState);
+      reply('splitMoveComplete');
+      return;
+    }
+
+    // Store pending split move state
+    gameState.pendingSplitMove = {
+      player: position,
+      cardIndex: cardIndex,
+      cardType: cardType,
+      firstMove: moveData,
+      remainingSpaces: remainingSpaces,
+      firstPhaseLandingEffects: [...gameState.currentMoveLandingEffects]
+    };
+
+    io.to(gameState.id).emit('gameStateUpdate', gameState);
+    reply('partialMoveSuccess', {
+      remainingSpaces,
+      cardType,
+      playerFinished: isPlayerFinished(gameState, position)
+    });
+  } else {
+    reply('error', result.message);
+  }
+}
+
+function handleCompleteSplitMove(gameState, data, reply) {
+  if (gameState.gameOver) return; // the game has been won
+
+  const { position, moveData } = data;
+
+  const currentPlayer = gameState.playerOrder[gameState.currentPlayerIndex];
+  console.log(`[completeSplitMove] Attempt by ${position}, currentPlayer is ${currentPlayer}`);
+
+  if (position !== currentPlayer) {
+    console.log(`[completeSplitMove] REJECTED - Not your turn. ${position} tried but it's ${currentPlayer}'s turn`);
+    logTurnState(gameState, 'completeSplitMove-rejected');
+    reply('error', 'Not your turn');
+    return;
+  }
+
+  if (!gameState.pendingSplitMove || gameState.pendingSplitMove.player !== position) {
+    console.log(`[completeSplitMove] REJECTED - No pending split move for ${position}`);
+    reply('error', 'No pending split move');
+    return;
+  }
+
+  const pending = gameState.pendingSplitMove;
+  const player = gameState.players[position];
+
+  const marbleOwner = moveData.marbleOwner || position;
+
+  if (!canControlMarble(gameState, position, marbleOwner)) {
+    reply('error', 'Cannot move that marble');
+    return;
+  }
+
+  const firstMarbleOwner = pending.firstMove.marbleOwner || position;
+  if (marbleOwner === firstMarbleOwner && moveData.marbleId === pending.firstMove.marbleId) {
+    reply('error', 'Must use a different marble');
+    return;
+  }
+
+  gameState.currentMoveLandingEffects = [...pending.firstPhaseLandingEffects];
+  let result;
+  if (pending.cardType === 7) {
+    result = moveForward(gameState, marbleOwner, moveData, pending.remainingSpaces);
+  } else {
+    result = moveBackwards(gameState, marbleOwner, moveData, pending.remainingSpaces);
+  }
+
+  if (result.success) {
+    const card = player.hand.splice(pending.cardIndex, 1)[0];
+    player.discardPile.push(card);
+    addMoveToLog(gameState, position, card, 'played', gameState.currentMoveLandingEffects);
+    dealCards(gameState, position, 1);
+
+    gameState.pendingSplitMove = null;
+    delete splitSnapshots[gameState.id];
+
+    if (checkWinCondition(gameState, position)) {
+      const teammate = getTeammate(gameState, position);
+
+      if (checkWinCondition(gameState, teammate)) {
+        io.to(gameState.id).emit('gameStateUpdate', gameState);
+        const name1 = gameState.players[position].name;
+        const name2 = gameState.players[teammate].name;
+        gameState.gameOver = { winner: `${name1} and ${name2}`, seats: [position, teammate] };
+        io.to(gameState.id).emit('gameWon', {
+          winner: `${name1} and ${name2}`,
+          seats: [position, teammate]
+        });
+        return;
+      }
+    }
+
+    nextTurn(gameState);
+    io.to(gameState.id).emit('gameStateUpdate', gameState);
+  } else {
+    reply('error', result.message);
+  }
+}
+
+function handlePlayCard(gameState, data, reply) {
+  if (gameState.gameOver) return; // the game has been won
+
+  const { position, cardIndex, moveData } = data;
+
+  const currentPlayer = gameState.playerOrder[gameState.currentPlayerIndex];
+  console.log(`[playCard] Attempt by ${position}, currentPlayer is ${currentPlayer}, index ${gameState.currentPlayerIndex}`);
+
+  if (position !== currentPlayer) {
+    console.log(`[playCard] REJECTED - Not your turn. ${position} tried to play but it's ${currentPlayer}'s turn`);
+    logTurnState(gameState, 'playCard-rejected');
+    reply('error', 'Not your turn');
+    return;
+  }
+
+  // Playing a different card abandons an unfinished split, which puts its first half back
+  undoPendingSplit(gameState);
+
+  const player = gameState.players[position];
+  if (!player || cardIndex < 0 || cardIndex >= player.hand.length) {
+    reply('error', 'Invalid card selection');
+    return;
+  }
+
+  const card = player.hand[cardIndex];
+  console.log(`[playCard] ${position} playing ${card.value} of ${card.suit}`);
+
+  gameState.currentMoveLandingEffects = [];
+  gameState.lastPlayedCard = card.value;
+  const result = processCardPlay(gameState, position, card, moveData);
+
+  if (result.success) {
+    player.hand.splice(cardIndex, 1);
+    player.discardPile.push(card);
+    addMoveToLog(gameState, position, card, 'played', gameState.currentMoveLandingEffects);
+    dealCards(gameState, position, 1);
+
+    if (checkWinCondition(gameState, position)) {
+      const teammate = getTeammate(gameState, position);
+
+      if (checkWinCondition(gameState, teammate)) {
+        io.to(gameState.id).emit('gameStateUpdate', gameState);
+        const name1 = gameState.players[position].name;
+        const name2 = gameState.players[teammate].name;
+        gameState.gameOver = { winner: `${name1} and ${name2}`, seats: [position, teammate] };
+        io.to(gameState.id).emit('gameWon', {
+          winner: `${name1} and ${name2}`,
+          seats: [position, teammate]
+        });
+        return;
+      }
+    }
+
+    nextTurn(gameState);
+    logTurnState(gameState, 'playCard-afterTurn');
+    io.to(gameState.id).emit('gameStateUpdate', gameState);
+  } else {
+    reply('error', result.message);
+  }
+}
+
+function handleDiscardCard(gameState, data, reply, options = {}) {
+  if (gameState.gameOver) return; // the game has been won
+
+  const { position, cardIndex } = data;
+
+  const currentPlayer = gameState.playerOrder[gameState.currentPlayerIndex];
+  console.log(`[discardCard] Attempt by ${position}, currentPlayer is ${currentPlayer}`);
+
+  if (position !== currentPlayer) {
+    console.log(`[discardCard] REJECTED - Not your turn. ${position} tried but it's ${currentPlayer}'s turn`);
+    logTurnState(gameState, 'discardCard-rejected');
+    reply('error', 'Not your turn');
+    return;
+  }
+
+  const player = gameState.players[position];
+  if (!player || cardIndex < 0 || cardIndex >= player.hand.length) {
+    reply('error', 'Invalid card');
+    return;
+  }
+
+  if (gameState.pendingSplitMove && gameState.pendingSplitMove.player === position) {
+    undoPendingSplit(gameState);
+    io.to(gameState.id).emit('gameStateUpdate', gameState);
+  }
+
+  if (!options.force && hasLegalPlay(gameState, position)) {
+    console.log(`[discardCard] REJECTED - ${position} has a legal play available`);
+    reply('error', 'You have a legal play available - you must play a card');
+    return;
+  }
+
+  const card = player.hand.splice(cardIndex, 1)[0];
+  console.log(`[discardCard] ${position} discarding ${card.value} of ${card.suit} (no legal plays available)`);
+  player.discardPile.push(card);
+  addMoveToLog(gameState, position, card, 'discarded', []);
+  dealCards(gameState, position, 1);
+  gameState.lastPlayedCard = null;
+
+  gameState.pendingSplitMove = null;
+
+  nextTurn(gameState);
+  logTurnState(gameState, 'discardCard-afterTurn');
+  io.to(gameState.id).emit('gameStateUpdate', gameState);
+}
 
 function processCardPlay(gameState, actingPlayer, card, moveData) {
   const cardValue = getCardValue(card);
@@ -2452,6 +2567,7 @@ function scheduleTurnSkipCheck(gameState, delayMs) {
       if (current.currentPlayerIndex !== before) {
         io.to(tableId).emit('gameStateUpdate', current);
       }
+      bots.kick(current);
     } catch (err) {
       logError('turn-skip-timer', err);
     }
