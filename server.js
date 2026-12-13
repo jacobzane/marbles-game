@@ -1332,7 +1332,9 @@ io.on('connection', (socket) => {
           delete playerToTable[existingPlayer.socketId];
         }
 
-        if (existingPlayer.isBot) console.log(`[BOTS] ${playerName} took over ${existingPlayer.name}'s seat (${position})`);
+        const tookBotSeat = !!existingPlayer.isBot;
+        const botName = existingPlayer.name;
+        if (tookBotSeat) console.log(`[BOTS] ${playerName} took over ${botName}'s seat (${position})`);
         existingPlayer.isBot = false; // a person taking a computer player's seat plays it from here on
         existingPlayer.socketId = socket.id;
         existingPlayer.name = playerName;
@@ -1359,7 +1361,7 @@ io.on('connection', (socket) => {
         const currentPlayerName = gameState.players[currentPlayer]?.name || 'Unknown';
         console.log(`[RECONNECT] ${playerName} took over ${position} at table ${tableId} (hand: ${existingPlayer.hand.length} cards, currentTurn: ${currentPlayer}/${currentPlayerName}, oldSocketAlive: ${!!existingSocket})`);
         socket.emit('joinSuccess', { position, gameState });
-        io.to(tableId).emit('playerReconnected', { position, playerName });
+        io.to(tableId).emit('playerReconnected', { position, playerName, replaced: tookBotSeat ? botName : null });
         io.to(tableId).emit('gameStateUpdate', gameState);
         if (!gameState.gameStarted) io.to(tableId).emit('waitingRoomUpdate', gameState);
         io.emit('tableListUpdated');
@@ -1487,28 +1489,65 @@ io.on('connection', (socket) => {
     });
   });
 
-  // Before the game starts, players (except the host in Seat 1) can move to an empty seat
+  // Before the game starts, players (except the host in Seat 1) can move to another seat.
+  // An empty seat: they just move. Someone sitting there (a computer player or a friend): they swap.
   socket.on('changeSeat', (data) => {
     const gameState = getTableForSocket(socket.id);
     if (!gameState || gameState.gameStarted) return;
     const from = getPositionForSocket(socket.id);
     const to = data && data.position;
-    if (!from || from === 'Seat1' || to === 'Seat1' || !SEATS.includes(to) || gameState.players[to]) return;
+    if (!from || from === 'Seat1' || to === 'Seat1' || !SEATS.includes(to) || to === from) return;
 
-    const player = gameState.players[from];
-    delete gameState.players[from];
-    player.position = to;
-    gameState.players[to] = player;
+    const mover = gameState.players[from];
+    const other = gameState.players[to] || null;
+    gameState.players[to] = mover;
+    mover.position = to;
+    if (other) {
+      gameState.players[from] = other;
+      other.position = from;
+    } else {
+      delete gameState.players[from];
+      gameState.playerOrder = gameState.playerOrder.map(p => (p === from ? to : p));
+    }
     for (let i = 0; i < 5; i++) {
-      gameState.board[from].start[i].marble = null;
+      gameState.board[from].start[i].marble = other ? from : null;
       gameState.board[to].start[i].marble = to;
     }
-    gameState.playerOrder = gameState.playerOrder.map(p => (p === from ? to : p));
 
     socket.emit('joinSuccess', { position: to, gameState });
+    if (other && !other.isBot && other.socketId) {
+      io.to(other.socketId).emit('joinSuccess', { position: from, gameState });
+      io.to(other.socketId).emit('seatSwapped', { by: mover.name });
+    }
     io.to(gameState.id).emit('waitingRoomUpdate', gameState);
     io.to(gameState.id).emit('gameStateUpdate', gameState);
     io.emit('tableListUpdated');
+  });
+
+  // During a game, a player (not the host) who has to go can hand their seat to a computer player
+  socket.on('handOverToBot', () => {
+    const gameState = getTableForSocket(socket.id);
+    const position = getPositionForSocket(socket.id);
+    if (!gameState || !position || position === 'Seat1' || !gameState.gameStarted || gameState.gameOver) return;
+    const player = gameState.players[position];
+    const playerName = player.name;
+    if (gameState.pendingSplitMove && gameState.pendingSplitMove.player === position) undoPendingSplit(gameState);
+    player.name = bots.nextName(gameState);
+    player.isBot = true;
+    player.socketId = null;
+    player.clientId = null;
+    player.disconnected = false;
+    player.disconnectedAt = null;
+    voiceLeave('handed seat to a computer');
+    delete playerToTable[socket.id];
+    socket.leave(gameState.id);
+    console.log(`[BOTS] ${playerName} handed ${position} at ${gameState.id} to ${player.name}`);
+    socket.emit('handedOver', { botName: player.name });
+    io.to(gameState.id).emit('playerHandedOver', { position, playerName, botName: player.name });
+    io.to(gameState.id).emit('gameStateUpdate', gameState);
+    io.emit('tableListUpdated');
+    if (!bots.hasPeople(gameState)) closeTable(gameState);
+    else bots.kick(gameState);
   });
 
   // Host: put a computer player in an empty seat (the one tapped, or the next free one)

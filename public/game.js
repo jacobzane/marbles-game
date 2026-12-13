@@ -192,16 +192,95 @@ if (debugPanelToggle && debugPanelContent) {
     });
 }
 
-// Rules panel elements
-const rulesToggle = document.getElementById('rulesToggle');
+// ============ MENU ============
+// One button at the top left: rules, sounds, inviting someone, and leaving or ending the game.
+// Anything that ends or leaves a game needs a second tap, so it can't happen by accident.
+const menuToggle = document.getElementById('menuToggle');
+const menuPanel = document.getElementById('menuPanel');
 const rulesPanelContent = document.getElementById('rulesPanelContent');
+let menuConfirmTimer = null;
 
-// Toggle rules panel
-if (rulesToggle && rulesPanelContent) {
-    rulesToggle.addEventListener('click', () => {
-        rulesPanelContent.classList.toggle('visible');
+function closeMenu() {
+    menuPanel.classList.remove('visible');
+    rulesPanelContent.classList.remove('visible');
+    menuToggle.setAttribute('aria-expanded', 'false');
+    resetMenuConfirm();
+}
+
+function openMenu() {
+    renderMenu();
+    rulesPanelContent.classList.remove('visible');
+    menuPanel.classList.add('visible');
+    menuToggle.setAttribute('aria-expanded', 'true');
+}
+
+function renderMenu() {
+    const started = !!(gameState && gameState.gameStarted && !gameState.gameOver);
+    const isHost = myPosition === 'Seat1';
+    const muted = window.Sound && window.Sound.isMuted();
+    document.getElementById('menuSound').textContent = muted ? '🔇 Sounds: off (tap to turn on)' : '🔊 Sounds: on (tap to turn off)';
+    // A friend can join mid-game in a computer player's seat, or the seat of someone who left
+    const openSeat = !!(gameState && Object.values(gameState.players).some(p => p.isBot || p.disconnected));
+    document.getElementById('menuInvite').hidden = !(started && openSeat);
+    document.getElementById('menuHandOver').hidden = !(started && !isHost);
+    document.getElementById('menuRestart').hidden = !(started && isHost);
+    document.getElementById('menuEnd').hidden = !(started && isHost);
+}
+
+function resetMenuConfirm() {
+    clearTimeout(menuConfirmTimer);
+    menuPanel.querySelectorAll('.menu-item.confirming').forEach(btn => {
+        btn.classList.remove('confirming');
+        btn.textContent = btn.dataset.label;
     });
 }
+
+// First tap asks "Tap again to …"; the second tap (within 4 seconds) does it
+function confirmThen(btn, action) {
+    if (btn.classList.contains('confirming')) {
+        closeMenu();
+        action();
+        return;
+    }
+    resetMenuConfirm();
+    btn.dataset.label = btn.textContent;
+    btn.textContent = btn.dataset.confirm;
+    btn.classList.add('confirming');
+    menuConfirmTimer = setTimeout(resetMenuConfirm, 4000);
+}
+
+menuToggle.addEventListener('click', () => {
+    const open = menuPanel.classList.contains('visible') || rulesPanelContent.classList.contains('visible');
+    if (open) closeMenu(); else openMenu();
+});
+document.getElementById('menuRules').addEventListener('click', () => {
+    menuPanel.classList.remove('visible');
+    rulesPanelContent.classList.add('visible');
+});
+document.getElementById('rulesBack').addEventListener('click', openMenu);
+document.getElementById('menuSound').addEventListener('click', () => {
+    if (!window.Sound) return;
+    window.Sound.setMuted(!window.Sound.isMuted());
+    if (!window.Sound.isMuted()) window.Sound.play('select');
+    renderMenu();
+});
+document.getElementById('menuInvite').addEventListener('click', () => {
+    closeMenu();
+    shareInvite();
+});
+document.getElementById('menuHandOver').addEventListener('click', (e) => {
+    confirmThen(e.currentTarget, () => socket.emit('handOverToBot'));
+});
+document.getElementById('menuRestart').addEventListener('click', (e) => {
+    confirmThen(e.currentTarget, () => socket.emit('hostRestartGame'));
+});
+document.getElementById('menuEnd').addEventListener('click', (e) => {
+    confirmThen(e.currentTarget, () => socket.emit('hostCloseTable'));
+});
+// Tapping anywhere else closes it
+document.addEventListener('click', (e) => {
+    if (!e.target.closest('#rulesPanel')) closeMenu();
+}, true);
 
 // Password submission
 let pendingPassword = null;
@@ -650,7 +729,30 @@ socket.on('playerDisconnected', (data) => {
 socket.on('playerReconnected', (data) => {
     const { position, playerName } = data;
     if (position === myPosition) return;
-    showNotification(`${playerName} is back!`, 'success');
+    if (data.replaced) showNotification(`${playerName} joined and is playing for ${data.replaced}.`, 'success');
+    else showNotification(`${playerName} is back!`, 'success');
+});
+
+// You left a game and a computer player took your seat
+socket.on('handedOver', (data) => {
+    clearSavedSession();
+    resetAnimations();
+    currentTableId = null;
+    myPosition = null;
+    gameState = null;
+    splitMoveState = null;
+    homeChoiceState = null;
+    selectedCard = null;
+    showLobby();
+    showNotification(`${data.botName} is playing your seat now. Thanks for playing!`, 'info', 5000);
+});
+
+socket.on('playerHandedOver', (data) => {
+    showNotification(`${data.playerName} had to go. ${data.botName} is playing for them.`, 'info', 5000);
+});
+
+socket.on('seatSwapped', (data) => {
+    showNotification(`${data.by} switched seats with you.`, 'info', 4000);
 });
 
 socket.on('playerRemoved', (data) => {
@@ -987,6 +1089,12 @@ function updateLobbyDisplay() {
         lobbyWaiting.style.display = 'block';
         document.getElementById('lobbyWaitingMessage').textContent = `Waiting for ${hostName} to start the game…`;
     }
+    const seatHint = document.getElementById('lobbySeatHint');
+    if (seatHint) {
+        seatHint.textContent = myPosition === 'Seat1'
+            ? 'Partners sit across from each other. Players can tap a seat to switch places.'
+            : 'Want a different partner? Tap another seat to switch places.';
+    }
 }
 
 // Seat cards in the waiting room and lobby, grouped by team
@@ -999,7 +1107,8 @@ function renderSeatCards(idPrefix) {
         if (!nameEl) continue;
         const card = nameEl.closest('.seat-card');
         const player = gameState.players[position];
-        const movable = !player && canMove;
+        // Anyone but the host can tap another seat: an empty one to move, a taken one to swap
+        const movable = canMove && position !== myPosition && position !== 'Seat1';
         card.classList.toggle('empty', !player);
         card.classList.toggle('me', position === myPosition);
         card.classList.toggle('can-move', movable);
@@ -1012,6 +1121,7 @@ function renderSeatCards(idPrefix) {
             if (position === 'Seat1') html += ' <span class="seat-tag host">Host</span>';
             if (player.isBot) html += ' <span class="seat-tag bot">Computer</span>';
             if (player.disconnected) html += ' <span class="seat-tag away">away</span>';
+            if (movable) html += ' <span class="seat-tag swap">⇄ swap</span>';
             if (player.isBot && hostBeforeStart) {
                 html += ` <button type="button" class="seat-action remove-bot" data-remove-bot="${position}" aria-label="Remove ${escapeHtml(player.name)}">✕</button>`;
             }
@@ -1034,7 +1144,7 @@ document.addEventListener('click', (e) => {
     else socket.emit('removeBot', { position: remove.dataset.removeBot });
 });
 
-// Tap an empty seat (before the game starts) to move there
+// Tap another seat (before the game starts) to move there, or swap with whoever sits there
 document.addEventListener('click', (e) => {
     const card = e.target.closest('.seat-card.can-move');
     if (!card) return;
@@ -1068,7 +1178,7 @@ function updateWaitingRoom() {
     if (hint) {
         hint.textContent = myPosition === 'Seat1'
             ? 'Partners sit across from each other. Not enough friends? Tap "Add computer" on an empty seat.'
-            : 'Partners sit across from each other. Tap an empty seat to switch teams.';
+            : 'Partners sit across from each other. Tap another seat to switch places.';
     }
 }
 
@@ -1267,6 +1377,17 @@ function countMarblesOnTrack() {
 
 // Check if player has enough marbles for a 9 card
 // Need at least 1 marble that can move forward and 1 different marble on track for backward
+// Exact check: some marble can go forward 1-8 and leave a different marble able to go back the rest
+function nineHasAMove() {
+    const owners = [myPosition];
+    if (isPlayerFinished(myPosition)) owners.push(getTeammate(myPosition));
+    return owners.some(owner => Object.keys(gameState.players[owner].marbles).some(id => {
+        const marble = gameState.players[owner].marbles[id];
+        if (marble.location !== 'track' && marble.location !== 'home') return false;
+        return getValidDestinations(owner, id, 8, 'forward').some(d => canComplete9CardSplit(owner, id, d.spaces));
+    }));
+}
+
 function canPlay9Card() {
     const { marbles } = countMoveableMarbles();
     const trackMarbles = marbles.filter(m => m.location === 'track');
@@ -3619,8 +3740,8 @@ function onCardClick(cardIndex) {
         instructionEl.textContent = `8: Tap a glowing marble to move it BACKWARD 8${extra}`;
     } else if (cardValue === 9) {
         // Check if 9 card can be played
-        if (!canPlay9Card()) {
-            instructionEl.textContent = `9: Can't be played right now (needs two marbles that can move, one on the track). Pick another card.`;
+        if (!canPlay9Card() || !nineHasAMove()) {
+            instructionEl.textContent = `9: Can't be used right now. One marble has to go forward and a different marble on the track goes back the rest, and none of yours can do that. Pick another card.`;
         } else {
             instructionEl.textContent = `9: Tap a marble to move FORWARD 1-8, then a different marble goes BACKWARD the rest${extra}`;
         }
@@ -3858,7 +3979,7 @@ function handle9CardMarbleClick(marbleOwner, marbleId) {
     console.log(`[9-CARD PRE-CHECK] marble ${marbleOwner}/${marbleId} (${marble.location} pos ${marble.position}): ${testDests.length} raw dests, ${validDests.length} after split filter`);
     if (validDests.length === 0) {
         document.getElementById('cardInstruction').textContent =
-            `9: This marble has no valid forward moves (need a different track marble for backward). Try a different marble.`;
+            `9: That marble can't start this 9. Tap one of the glowing marbles.`;
         return;
     }
 

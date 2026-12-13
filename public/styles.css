@@ -1987,41 +1987,7 @@ body:has(#gameScreen.active) {
     margin-bottom: 16px;
 }
 
-/* ============ SOUND BUTTON & ANIMATION EFFECTS ============ */
-
-.sound-toggle {
-    position: fixed;
-    top: 20px;
-    left: 110px;
-    z-index: 500;
-    width: 44px;
-    height: 40px;
-    border: none;
-    border-radius: 8px;
-    background: rgba(102, 126, 234, 0.9);
-    font-size: 1.2rem;
-    cursor: pointer;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
-}
-
-.sound-toggle.is-muted {
-    background: rgba(120, 120, 140, 0.8);
-}
-
-@media (max-width: 600px) {
-    .sound-toggle {
-        top: calc(env(safe-area-inset-top, 0px) + 8px);
-        left: calc(env(safe-area-inset-left, 0px) + 92px);
-    }
-}
-
-@media (orientation: landscape) and (max-height: 500px) {
-    .sound-toggle {
-        top: 8px;
-        left: auto;
-        right: calc(env(safe-area-inset-right, 0px) + 150px);
-    }
-}
+/* ============ ANIMATION EFFECTS ============ */
 
 /* The marble that is moving gets a soft glow so everyone's eyes follow it */
 .animated-marble {
@@ -2181,4 +2147,67 @@ body.debug-on .debug-panel {
 
 @media (prefers-reduced-motion: reduce) {
     .flying-card { display: none; }
+}
+
+/* ============ MENU ============ */
+.menu-items {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+}
+
+.menu-item {
+    font: inherit;
+    font-size: 1rem;
+    text-align: left;
+    color: #fff;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    padding: 12px 14px;
+    min-height: 48px;
+    cursor: pointer;
+}
+
+.menu-item[hidden] {
+    display: none;
+}
+
+.menu-item:active {
+    transform: scale(0.98);
+}
+
+.menu-item.danger {
+    color: #ffb4ab;
+}
+
+.menu-item.confirming {
+    background: #FFD700;
+    color: #1a1a2e;
+    font-weight: bold;
+}
+
+.rules-header {
+    position: relative;
+}
+
+.rules-back {
+    position: absolute;
+    left: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    font: inherit;
+    font-size: 0.85rem;
+    color: #fff;
+    background: rgba(255, 255, 255, 0.15);
+    border: none;
+    border-radius: 6px;
+    padding: 4px 8px;
+    cursor: pointer;
+}
+
+.seat-tag.swap {
+    background: rgba(255, 215, 0, 0.2);
+    color: #FFD700;
 }

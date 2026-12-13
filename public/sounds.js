@@ -175,29 +175,11 @@
         }
     }
 
+    // Turned on and off from the game's Menu
     function setMuted(value) {
         muted = value;
         localStorage.setItem(MUTE_KEY, muted ? '1' : '0');
-        renderButton();
     }
-
-    // Speaker button on the game screen
-    const button = document.createElement('button');
-    button.className = 'sound-toggle';
-    button.type = 'button';
-    function renderButton() {
-        button.textContent = muted ? '🔇' : '🔊';
-        button.title = muted ? 'Sounds are off. Tap to turn on' : 'Sounds are on. Tap to turn off';
-        button.setAttribute('aria-label', button.title);
-        button.classList.toggle('is-muted', muted);
-    }
-    button.addEventListener('click', () => {
-        setMuted(!muted);
-        if (!muted) play('select');
-    });
-    renderButton();
-    const gameScreen = document.getElementById('gameScreen');
-    if (gameScreen) gameScreen.appendChild(button);
 
     window.Sound = { play, setMuted, isMuted: () => muted, setCallAudio, isInCall: () => inCall };
 })();

@@ -113,6 +113,7 @@
                         <div class="lobby-player seat-card" data-position="Seat4"><div class="lobby-player-name" id="lobbyPlayer4">Waiting...</div></div>
                     </div>
                 </div>
+                <p class="hint-text" id="lobbySeatHint"></p>
 
                 <div id="lobbyControls" class="lobby-controls">
                     <button id="beginGameBtn" class="btn btn-primary btn-big">▶ Start the game</button>
@@ -159,11 +160,22 @@
                     </div>
                 </div>
 
-                <!-- Rules Panel -->
+                <!-- Menu (rules, sounds, invite, leaving or ending the game) -->
                 <div id="rulesPanel" class="rules-panel-floating">
-                    <button id="rulesToggle" class="rules-toggle">Rules</button>
+                    <button id="menuToggle" class="rules-toggle" aria-expanded="false">☰ Menu</button>
+                    <div id="menuPanel" class="rules-panel menu-panel">
+                        <div class="rules-header">Menu</div>
+                        <div class="menu-items">
+                            <button type="button" class="menu-item" id="menuRules">📖 Rules</button>
+                            <button type="button" class="menu-item" id="menuSound">🔊 Sounds: on</button>
+                            <button type="button" class="menu-item" id="menuInvite">📨 Invite a friend</button>
+                            <button type="button" class="menu-item" id="menuHandOver" data-confirm="Tap again to leave">🚪 Leave (a computer plays your seat)</button>
+                            <button type="button" class="menu-item" id="menuRestart" data-confirm="Tap again to start over">🔄 Start over</button>
+                            <button type="button" class="menu-item danger" id="menuEnd" data-confirm="Tap again to end the game">⛔ End the game for everyone</button>
+                        </div>
+                    </div>
                     <div id="rulesPanelContent" class="rules-panel">
-                        <div class="rules-header">Game Rules</div>
+                        <div class="rules-header"><button type="button" class="rules-back" id="rulesBack">‹ Menu</button>Game Rules</div>
                         <div class="rules-content">
                             <div class="rules-section">
                                 <div class="rules-section-title">Card Rules</div>

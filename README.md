@@ -35,9 +35,11 @@ Players enter the password once; their browser remembers it and sends it wheneve
 
 The host taps **Start a new game**, then **📨 Invite friends** and sends the link by text. Friends open it, type their name and are seated. The link includes the password, so they never have to type it. Only send it to people you'd give the password to.
 
-Players can tap an empty seat in the waiting room to change teams before the game starts. If someone's phone locks or they reload, they go back to their seat on their own.
+Before the game starts, players can tap another seat to switch places (swapping with whoever sits there, person or computer). If someone's phone locks or they reload, they go back to their seat on their own.
 
-Sound effects can be turned off with the 🔊 button. On iPhones with iOS 17 or newer they play even with the silent switch on; on older iPhones the silent switch mutes them.
+The **☰ Menu** button at the top left has the rules, a sound on/off switch, an invite link while a computer player is in the game, **Leave** (a computer player takes your seat) and, for the host, **Start over** and **End the game for everyone**. Leaving, starting over and ending need a second tap.
+
+Sound effects can be turned off in the Menu. On iPhones with iOS 17 or newer they play even with the silent switch on; on older iPhones the silent switch mutes them.
 
 Add `?debug` to the address to show the debug panel.
 
