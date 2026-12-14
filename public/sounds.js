@@ -1,9 +1,10 @@
 // ============ SOUND EFFECTS ============
 // All sounds are made on the fly with the Web Audio API: no files to download.
 // Phones only allow audio after a tap, so the engine wakes up (again, if needed) on every touch.
-// iPhones also pause it when the phone locks or you switch apps. Worse, after switching apps the
-// engine can claim to be running while making no sound at all, so after every trip away from the
-// page the next tap throws the old engine away and starts a fresh one.
+// iPhones also pause it when the phone locks or you switch apps, and can leave it claiming to
+// run while making no sound at all. So the engine is replaced with a fresh one (on the next tap,
+// which phones require) whenever it may be broken: after a trip away from the page, when sounds
+// are switched back on, when it won't start, or when its clock has stopped.
 (function () {
     const MUTE_KEY = 'marblesSoundMuted';
     let ctx = null;
@@ -11,7 +12,9 @@
     let muted = localStorage.getItem(MUTE_KEY) === '1';
     let lastStep = 0;
     let made = 0;              // engines started (shown in the debug panel)
-    let leftPage = false;      // the page was hidden (other app, locked phone) since the last tap
+    let needsFresh = false;    // replace the engine on the next tap
+    let why = '';              // why it was last replaced (debug panel)
+    let lastFresh = 0;
 
     function ensureContext() {
         if (!ctx) {
@@ -39,14 +42,19 @@
     }
     setCallAudio(false);
 
-    // Back from another app: a fresh engine (and audio session) on the next tap
+    function markBroken(reason) {
+        if (!needsFresh) why = reason;
+        needsFresh = true;
+    }
+
+    // Throw the old engine away and nudge the phone into giving this page its sound back
     function startFresh() {
         const old = ctx;
         ctx = null;
         master = null;
+        lastFresh = Date.now();
         if (old) old.close().catch(() => {});
         if (!inCall) {
-            // Nudge iPhones into switching their audio back on for this page
             try {
                 if (navigator.audioSession) {
                     navigator.audioSession.type = 'auto';
@@ -56,28 +64,45 @@
         }
     }
 
+    // A silent blip during the tap finishes waking audio on iPhones
+    function blip(c) {
+        try {
+            const b = c.createBufferSource();
+            b.buffer = c.createBuffer(1, 1, 22050);
+            b.connect(c.destination);
+            b.start(0);
+        } catch (err) { /* ignore */ }
+    }
+
     document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') leftPage = true;
+        if (document.visibilityState === 'hidden') markBroken('left the page');
         else if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); // sometimes works without a tap
     });
-    window.addEventListener('pageshow', (e) => { if (e.persisted) leftPage = true; }); // restored from the back/forward cache
+    window.addEventListener('pageshow', (e) => { if (e.persisted) markBroken('back/forward'); });
 
     function wakeAudio() {
-        if (leftPage) {
-            leftPage = false;
+        // At most one replacement per second and a half: one tap fires several events
+        if (needsFresh && Date.now() - lastFresh > 1500) {
+            needsFresh = false;
             startFresh();
         }
         const wasRunning = ctx && ctx.state === 'running';
         const c = ensureContext();
         if (!c || wasRunning) return;
-        // A silent blip during the tap finishes waking audio on iPhones
-        try {
-            const blip = c.createBufferSource();
-            blip.buffer = c.createBuffer(1, 1, 22050);
-            blip.connect(c.destination);
-            blip.start(0);
-        } catch (err) { /* ignore */ }
+        blip(c);
+        // Still not running shortly after a tap: replace it on the next one
+        setTimeout(() => {
+            if (ctx === c && c.state !== 'running' && !document.hidden) markBroken('would not start');
+        }, 600);
     }
+
+    // A running engine's clock always moves. If it has stopped, the engine is dead: replace it.
+    let lastClock = null;
+    setInterval(() => {
+        if (!ctx || document.hidden || ctx.state !== 'running') { lastClock = null; return; }
+        if (lastClock !== null && ctx.currentTime === lastClock) markBroken('clock stopped');
+        lastClock = ctx.currentTime;
+    }, 2000);
 
     ['pointerdown', 'touchend', 'click', 'keydown'].forEach(evt =>
         document.addEventListener(evt, wakeAudio, { capture: true, passive: true }));
@@ -215,14 +240,22 @@
         }
     }
 
-    // Turned on and off from the game's Menu
+    // Turned on and off from the game's Menu (during a tap). Turning sounds back on always
+    // starts a fresh engine, since a phone may have broken the old one while it sat unused.
     function setMuted(value) {
         muted = value;
         localStorage.setItem(MUTE_KEY, muted ? '1' : '0');
+        if (!muted) {
+            needsFresh = false;
+            why = 'sounds switched on';
+            startFresh();
+            const c = ensureContext();
+            if (c) blip(c);
+        }
     }
 
     window.Sound = {
         play, setMuted, isMuted: () => muted, setCallAudio, isInCall: () => inCall,
-        status: () => ({ state: ctx ? ctx.state : 'none', engines: made, leftPage })
+        status: () => ({ state: ctx ? ctx.state : 'none', engines: made, needsFresh, lastReplaced: why, clock: ctx ? Math.round(ctx.currentTime * 10) / 10 : null })
     };
 })();
