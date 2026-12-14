@@ -81,7 +81,8 @@ function getIceServers(position) {
   return servers;
 }
 
-// tableId -> { position -> { socketId, muted } } for players currently in voice chat
+// tableId -> { position -> { socketId, muted, listener } } for players in voice chat.
+// Listeners have no microphone on: they hear everyone talking but send nothing.
 const voiceMembers = {};
 
 // Multi-table support
@@ -1159,17 +1160,20 @@ io.on('connection', (socket) => {
     }
   }
 
-  socket.on('voiceJoin', () => {
+  socket.on('voiceJoin', (data) => {
     const seat = voiceSeat();
     if (!seat) return;
+    const listener = !!(data && data.listen);
     voiceLeave('rejoin');
     const members = voiceMembers[seat.tableId] || (voiceMembers[seat.tableId] = {});
-    const peers = Object.keys(members).map(position => ({ position, muted: members[position].muted }));
-    members[seat.position] = { socketId: socket.id, muted: false };
-    // The newcomer calls everyone already in voice; they answer
+    // The newcomer calls everyone already in voice (they answer). Two listeners have nothing to say to each other.
+    const peers = Object.keys(members)
+      .filter(position => !(listener && members[position].listener))
+      .map(position => ({ position, muted: members[position].muted, listener: members[position].listener }));
+    members[seat.position] = { socketId: socket.id, muted: false, listener };
     socket.emit('voiceWelcome', { position: seat.position, peers, iceServers: getIceServers(seat.position) });
-    socket.to(seat.tableId).emit('voicePeerJoined', { position: seat.position });
-    console.log(`[VOICE] ${seat.position} joined voice at ${seat.tableId} (${peers.length} already in)`);
+    socket.to(seat.tableId).emit('voicePeerJoined', { position: seat.position, listener });
+    console.log(`[VOICE] ${seat.position} ${listener ? 'is listening' : 'joined voice'} at ${seat.tableId} (${peers.length} connections)`);
   });
 
   socket.on('voiceSignal', (data) => {
@@ -1196,7 +1200,7 @@ io.on('connection', (socket) => {
     const seat = voiceSeat();
     if (!seat) return;
     const members = voiceMembers[seat.tableId] || {};
-    socket.emit('voiceRoster', { members: Object.keys(members).map(position => ({ position, muted: members[position].muted })) });
+    socket.emit('voiceRoster', { members: Object.keys(members).map(position => ({ position, muted: members[position].muted, listener: members[position].listener })) });
   });
 
   socket.on('voiceLeave', () => voiceLeave('left'));

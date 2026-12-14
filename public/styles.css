@@ -2211,3 +2211,7 @@ body.debug-on .debug-panel {
     background: rgba(255, 215, 0, 0.2);
     color: #FFD700;
 }
+
+.voice-hint {
+    margin-top: 6px;
+}

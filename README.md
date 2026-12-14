@@ -53,7 +53,7 @@ Short on players? In the waiting room the host taps **🤖 Add computer** on any
 
 ## Voice chat
 
-Players at a table can tap **🎧 Voice** to talk to each other. Audio goes directly between the players' browsers (WebRTC); the game server only passes connection details along, so voice adds almost no load to it.
+Players at a table can tap **🎧 Voice** to talk to each other, in the waiting room and lobby as well as during the game. Everyone at the table hears voice chat even without tapping Voice (no microphone needed); **Hear voice chat** in the Menu turns that off, and the choice is remembered. Phones may need one tap on the screen before the sound starts. Audio goes directly between the players' browsers (WebRTC); the game server only passes connection details along, so voice adds almost no load to it.
 
 - The microphone only works on a secure (`https://`) page, or on `localhost` when testing.
 - On Wi-Fi, players usually connect directly. Phones on cell networks often can't, and need a relay (TURN) server. Without one, some players may hear no one. Configure one with environment variables:

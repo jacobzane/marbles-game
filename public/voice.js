@@ -1,13 +1,18 @@
 // ============ VOICE CHAT ============
 // Lets the 4 players at a table talk to each other. Audio goes directly between the
 // browsers (WebRTC); the game server only passes connection details along (see server.js).
+// Everyone at the table hears voice chat even before joining it ("listening": no microphone),
+// unless they turn that off in the Menu. Tapping Voice turns their microphone on.
 // Uses globals from game.js: socket, currentTableId, myPosition, gameState, showToast.
 (function () {
     const SPEAKING_LEVEL = 0.035;   // loudness (RMS, 0-1) that counts as talking
     const SPEAKING_HOLD_MS = 350;   // keep the glow on briefly between words
+    const HEAR_KEY = 'marblesHearVoice';
 
     const state = {
         active: false,        // this player has joined voice (mic on or muted)
+        listening: false,     // hearing voice chat without a microphone
+        hearVoice: localStorage.getItem(HEAR_KEY) !== '0',
         joining: false,
         muted: false,
         myPos: null,
@@ -15,7 +20,7 @@
         iceServers: [],
         audioCtx: null,
         peers: {},            // position -> { pc, offerer, pending: [], audioEl }
-        members: {},          // position -> { muted } for everyone in voice at the table
+        members: {},          // position -> { muted, listener } for everyone in voice at the table
         meters: {},           // position -> { analyser, data, lastLoud }
         speaking: new Set()
     };
@@ -37,6 +42,11 @@
     muteBtn.addEventListener('click', toggleMute);
     leaveBtn.addEventListener('click', leave);
 
+    // Seats with a microphone on (listeners don't count)
+    function talkers() {
+        return Object.keys(state.members).filter(p => !state.members[p].listener);
+    }
+
     function seated() {
         if (!currentTableId || !myPosition) return false;
         const active = document.querySelector('.screen.active');
@@ -50,7 +60,7 @@
         controls.classList.toggle('in-voice', state.active);
         joinBtn.disabled = state.joining;
         joinBtn.textContent = state.joining ? '🎧 Connecting…' : '🎧 Voice';
-        const others = Object.keys(state.members).filter(p => p !== myPosition).length;
+        const others = talkers().filter(p => p !== myPosition).length;
         joinBtn.classList.toggle('others-talking', !state.active && others > 0);
         if (!state.active && others > 0) joinBtn.textContent = `🎧 Voice (${others})`;
         muteBtn.textContent = state.muted ? '🔇 Muted' : '🎤 On';
@@ -66,7 +76,7 @@
             const pos = label.dataset.seat;
             label.classList.toggle('speaking', state.speaking.has(pos));
             const member = state.members[pos];
-            if (!member) return;
+            if (!member || member.listener) return;
             let box;
             try { box = label.getBBox(); } catch (err) { return; }
             const badge = document.createElementNS('http://www.w3.org/2000/svg', 'text');
@@ -84,7 +94,7 @@
         document.querySelectorAll('.lobby-player[data-position]').forEach(el => {
             const pos = el.dataset.position;
             el.classList.toggle('speaking', state.speaking.has(pos));
-            el.classList.toggle('in-voice', !!state.members[pos]);
+            el.classList.toggle('in-voice', !!(state.members[pos] && !state.members[pos].listener));
         });
     }
 
@@ -122,11 +132,34 @@
             return;
         }
         state.joining = false;
+        Object.keys(state.peers).forEach(closePeer); // the listening calls; everyone is called again with the microphone
+        state.listening = false;
         state.active = true;
         state.muted = false;
         meter(myPosition, state.localStream);
         socket.emit('voiceJoin');
         renderControls();
+    }
+
+    // Hear the table's voice chat without a microphone
+    function startListening() {
+        if (state.active || state.listening || !state.hearVoice || !currentTableId || !myPosition) return;
+        if (!window.RTCPeerConnection) return;
+        state.listening = true;
+        if (!state.audioCtx) {
+            try { state.audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (err) { /* no level meters */ }
+        }
+        socket.emit('voiceJoin', { listen: true });
+    }
+
+    function setHearVoice(on) {
+        state.hearVoice = on;
+        localStorage.setItem(HEAR_KEY, on ? '1' : '0');
+        if (on) startListening();
+        else if (state.listening) {
+            socket.emit('voiceLeave');
+            teardown();
+        }
     }
 
     function getMicrophone() {
@@ -140,6 +173,7 @@
         if (!state.active && !state.joining) return;
         socket.emit('voiceLeave');
         teardown();
+        startListening(); // still hear the others
     }
 
     function teardown() {
@@ -148,6 +182,7 @@
         state.localStream = null;
         if (window.Sound) window.Sound.setCallAudio(false);
         state.active = false;
+        state.listening = false;
         state.joining = false;
         state.muted = false;
         delete state.members[myPosition];
@@ -172,7 +207,8 @@
         const peer = { pc, offerer, pending: [], audioEl: null };
         state.peers[pos] = peer;
 
-        state.localStream.getTracks().forEach(track => pc.addTrack(track, state.localStream));
+        if (state.localStream) state.localStream.getTracks().forEach(track => pc.addTrack(track, state.localStream));
+        else if (offerer) pc.addTransceiver('audio', { direction: 'recvonly' }); // listening: receive only
 
         pc.onicecandidate = (e) => {
             if (e.candidate) socket.emit('voiceSignal', { to: pos, candidate: e.candidate.toJSON() });
@@ -227,16 +263,23 @@
         }
         peer.audioEl.srcObject = stream;
         peer.audioEl.play().catch(() => {
-            showToast('Tap the screen to hear voice chat');
-            document.addEventListener('click', resumeAllAudio, { once: true });
+            // Phones only start sound after a tap: try again on the next one
+            if (!state.toldToTap) {
+                state.toldToTap = true;
+                showToast('Tap the screen to hear voice chat');
+            }
         });
         meter(pos, stream);
     }
 
     function resumeAllAudio() {
-        if (state.audioCtx) state.audioCtx.resume().catch(() => {});
-        Object.values(state.peers).forEach(p => p.audioEl && p.audioEl.play().catch(() => {}));
+        if (state.audioCtx && state.audioCtx.state !== 'running') state.audioCtx.resume().catch(() => {});
+        Object.values(state.peers).forEach(p => {
+            if (p.audioEl && p.audioEl.paused && p.audioEl.srcObject) p.audioEl.play().catch(() => {});
+        });
     }
+    ['pointerdown', 'touchend', 'click', 'keydown'].forEach(type =>
+        document.addEventListener(type, resumeAllAudio, { capture: true, passive: true }));
 
     async function flushCandidates(peer) {
         const pending = peer.pending.splice(0);
@@ -247,12 +290,12 @@
 
     // ---------- Messages from the server ----------
     socket.on('voiceWelcome', (data) => {
-        if (!state.active) return;
+        if (!state.active && !state.listening) return;
         state.myPos = data.position;
         state.iceServers = data.iceServers || [];
-        state.members[data.position] = { muted: state.muted };
+        state.members[data.position] = { muted: state.muted, listener: !state.active };
         data.peers.forEach(p => {
-            state.members[p.position] = { muted: p.muted };
+            state.members[p.position] = { muted: p.muted, listener: !!p.listener };
             createPeer(p.position, true);
         });
         if (state.muted) socket.emit('voiceMute', { muted: true });
@@ -260,10 +303,10 @@
         decorateBoard();
     });
 
-    socket.on('voicePeerJoined', ({ position }) => {
+    socket.on('voicePeerJoined', ({ position, listener }) => {
         if (position === myPosition) return;
-        state.members[position] = { muted: false };
-        if (state.active) closePeer(position); // drop any stale call; they will call us
+        state.members[position] = { muted: false, listener: !!listener };
+        if (state.active || state.listening) closePeer(position); // drop any stale call; they will call us if needed
         renderControls();
         decorateBoard();
     });
@@ -284,18 +327,18 @@
     socket.on('voiceRoster', ({ members }) => {
         const mine = state.members[myPosition];
         state.members = {};
-        if (mine && state.active) state.members[myPosition] = mine;
-        members.forEach(m => { state.members[m.position] = { muted: m.muted }; });
+        if (mine && (state.active || state.listening)) state.members[myPosition] = mine;
+        members.forEach(m => { state.members[m.position] = { muted: m.muted, listener: !!m.listener }; });
         renderControls();
         decorateBoard();
     });
 
     socket.on('voiceSignal', async ({ from, description, candidate }) => {
-        if (!state.active || !state.localStream) return;
+        if (!state.active && !state.listening) return;
         let peer = state.peers[from];
         try {
             if (description && description.type === 'offer') {
-                if (peer && peer.offerer && peer.pc.signalingState === 'have-local-offer') {
+                if (peer && peer.offerer && peer.pc.signalingState !== 'stable') {
                     // Both called each other at once: the lower seat number's call wins
                     if (myPosition < from) return;
                     peer = createPeer(from, false);
@@ -323,9 +366,11 @@
     // Back at the table after a reconnect or reload: rejoin voice if we were in it
     socket.on('joinSuccess', () => {
         socket.emit('voiceRosterRequest');
-        if (state.active) {
-            Object.keys(state.peers).forEach(closePeer);
-            socket.emit('voiceJoin');
+        Object.keys(state.peers).forEach(closePeer);
+        if (state.active) socket.emit('voiceJoin');
+        else {
+            state.listening = false;
+            startListening();
         }
         renderControls();
     });
@@ -333,11 +378,12 @@
     socket.on('disconnect', () => {
         // The server drops us from voice; calls are rebuilt after rejoining the table
         Object.keys(state.peers).forEach(closePeer);
-        state.members = state.active ? { [myPosition]: { muted: state.muted } } : {};
+        state.members = state.active ? { [myPosition]: { muted: state.muted, listener: false } } : {};
         decorateBoard();
     });
 
     socket.on('tableClosed', teardown);
+    socket.on('handedOver', teardown);
     socket.on('joinError', () => { if (!currentTableId) teardown(); });
     document.getElementById('leaveTableBtn').addEventListener('click', teardown);
     document.getElementById('closeTableBtn').addEventListener('click', teardown);
@@ -404,5 +450,5 @@
     setInterval(renderControls, 500);
     renderControls();
 
-    window.voiceChat = { decorateBoard, state };
+    window.voiceChat = { decorateBoard, state, setHearVoice, hearsVoice: () => state.hearVoice };
 })();

@@ -219,6 +219,11 @@ function renderMenu() {
     const isHost = myPosition === 'Seat1';
     const muted = window.Sound && window.Sound.isMuted();
     document.getElementById('menuSound').textContent = muted ? '🔇 Sounds: off (tap to turn on)' : '🔊 Sounds: on (tap to turn off)';
+    // Hearing voice chat without joining it (it is always heard once you join with your microphone)
+    const hearBtn = document.getElementById('menuHearVoice');
+    const vc = window.voiceChat;
+    hearBtn.hidden = !vc || vc.state.active;
+    if (vc) hearBtn.textContent = vc.hearsVoice() ? '🎧 Hear voice chat: on (tap to turn off)' : '🔕 Hear voice chat: off (tap to turn on)';
     // A friend can join mid-game in a computer player's seat, or the seat of someone who left
     const openSeat = !!(gameState && Object.values(gameState.players).some(p => p.isBot || p.disconnected));
     document.getElementById('menuInvite').hidden = !(started && openSeat);
@@ -262,6 +267,11 @@ document.getElementById('menuSound').addEventListener('click', () => {
     if (!window.Sound) return;
     window.Sound.setMuted(!window.Sound.isMuted());
     if (!window.Sound.isMuted()) window.Sound.play('select');
+    renderMenu();
+});
+document.getElementById('menuHearVoice').addEventListener('click', () => {
+    if (!window.voiceChat) return;
+    window.voiceChat.setHearVoice(!window.voiceChat.hearsVoice());
     renderMenu();
 });
 document.getElementById('menuInvite').addEventListener('click', () => {
