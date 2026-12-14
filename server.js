@@ -1105,6 +1105,7 @@ function startGame(gameState, startingPlayer) {
   for (let player of gameState.playerOrder) {
     dealCards(gameState, player, 5);
   }
+  gameState.dealtAt = Date.now(); // phones show the deal card by card; computer players wait for it (bots.js)
 
   io.to(gameState.id).emit('gameStarted', gameState);
   bots.kick(gameState);

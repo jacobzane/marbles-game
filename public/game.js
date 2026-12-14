@@ -129,6 +129,7 @@ socket.on('connect', () => {
 // Animation state
 let isAnimating = false;
 let animationQueue = []; // Moves waiting their turn to be shown, oldest first
+let dealing = null;           // the opening deal is playing: { remaining, myShown } (cards still in the deck, yours shown so far)
 let reshuffleShowing = false; // a reshuffle is waiting or playing: the deck is drawn empty until it has
 let currentAnimation = null; // The move being shown right now
 let animationHidden = []; // Marbles drawn by the animation layer instead of the board
@@ -447,14 +448,18 @@ socket.on('gameStarted', (state) => {
     selectedStartingPlayer = null;
     turnGlowPlayerIndex = state.currentPlayerIndex; // Initialize turn glow immediately on game start
     resetAnimations();
-    sfx('deal');
     noMovesThisTurn = false;
     lastAnnouncedTurn = null;
     lastAnnouncedMove = 0;
+    // The cards are dealt one at a time first; "Your turn!" comes once they're all out
+    const cardsDealt = state.playerOrder.reduce((n, seat) => n + (state.players[seat] ? state.players[seat].hand.length : 0), 0);
+    dealing = { remaining: cardsDealt, myShown: 0 };
+    pendingTurnGlow = true;
+    animationQueue.push({ changes: [], ghosts: {}, deal: true });
     showScreen('gameScreen');
     renderGame();
     updateTurnGlow(); // Update the bottom screen glow
-    setTimeout(onTurnShown, 600);
+    runNextAnimation();
 });
 
 socket.on('gameStateUpdate', (state) => {
@@ -2479,6 +2484,7 @@ let animationRun = 0; // bumped on reset, so leftover callbacks from before it d
 function resetAnimations() {
     animationRun++;
     reshuffleShowing = false;
+    dealing = null;
     moveCountMarble = null;
     animationQueue = [];
     currentAnimation = null;
@@ -2551,7 +2557,9 @@ function runNextAnimation() {
     };
     // Never let a stuck animation freeze the game
     animationSafetyTimer = setTimeout(finish, 10000);
-    if (entry.reshuffle) {
+    if (entry.deal) {
+        leadTimer = setTimeout(() => { if (!finished && run === animationRun) playOpeningDeal(finish); }, 350);
+    } else if (entry.reshuffle) {
         leadTimer = setTimeout(() => { if (!finished && run === animationRun) playReshuffle(entry.reshuffle, finish); }, entry.delayMs || 0);
     } else if (entry.card) {
         // First everyone sees the card, then the marble moves
@@ -2560,6 +2568,97 @@ function runNextAnimation() {
     } else {
         playMoveEntry(entry, finish);
     }
+}
+
+// ============ OPENING DEAL ============
+// At the start of a game the cards go out one at a time, clockwise from whoever goes first,
+// until everyone has 5 (about 3.5 seconds). Yours fly into your hand and turn face up; the
+// others fly to that player's side. Play waits for it, computer players too (see bots.js).
+// (The server has already dealt the hands; this only shows it.)
+const DEAL_GAP_MS = 140;   // between cards
+const DEAL_FLY_MS = 380;   // one card's flight
+
+function playOpeningDeal(done) {
+    const finishDeal = () => {
+        dealing = null;
+        renderHand();
+        updateStatusLine();
+        done();
+    };
+    if (document.hidden || !gameState || !dealing) { finishDeal(); return; }
+    const run = animationRun;
+    const order = [];
+    const startIndex = gameState.currentPlayerIndex;
+    const seats = gameState.playerOrder.map((_, i) => gameState.playerOrder[(startIndex + i) % gameState.playerOrder.length]);
+    const handSize = seat => (gameState.players[seat] ? gameState.players[seat].hand.length : 0);
+    for (let round = 0; round < 5; round++) seats.forEach(seat => { if (round < handSize(seat)) order.push({ seat, round }); });
+    updateStatusLine();
+    sfx('deal');
+
+    order.forEach((card, i) => {
+        setTimeout(() => {
+            if (run !== animationRun || !dealing) return;
+            dealing.remaining = Math.max(0, dealing.remaining - 1);
+            renderBoard(); // deck count goes down
+            sfx('draw');
+            if (card.seat === myPosition) dealToMe(card.round, run);
+            else dealToSeat(card.seat);
+        }, i * DEAL_GAP_MS);
+    });
+    setTimeout(() => { if (run === animationRun) finishDeal(); }, (order.length - 1) * DEAL_GAP_MS + DEAL_FLY_MS + 150);
+}
+
+// A card back flies from the deck to another player's side and tucks away there
+function dealToSeat(seat) {
+    const to = reshuffleSource(seat);
+    const el = cardBack();
+    animLayer.appendChild(el);
+    const spin = (Math.random() - 0.5) * 50;
+    const t0 = performance.now();
+    function frame(now) {
+        const p = Math.min(1, (now - t0) / DEAL_FLY_MS);
+        const e = 1 - Math.pow(1 - p, 3);
+        const x = 400 + (to.x - 400) * e, y = 400 + (to.y - 400) * e;
+        el.setAttribute('transform', `translate(${x} ${y}) rotate(${spin * e}) scale(${1 - 0.35 * e})`);
+        el.setAttribute('opacity', p < 0.75 ? 1 : 1 - (p - 0.75) / 0.25);
+        if (p < 1) requestAnimationFrame(frame); else el.remove();
+    }
+    requestAnimationFrame(frame);
+}
+
+// A card flies from the deck into its spot in your hand and turns face up
+function dealToMe(index, run) {
+    const reveal = () => {
+        if (run !== animationRun || !dealing) return;
+        dealing.myShown = Math.max(dealing.myShown, index + 1);
+        const el = playerHand.children[index];
+        if (el) {
+            el.classList.remove('card-incoming');
+            if (el.animate) el.animate([{ transform: 'scale(1.12)' }, { transform: 'scale(1)' }], { duration: 220, easing: 'ease-out' });
+        }
+    };
+    const slot = playerHand.children[index];
+    const ctm = gameBoard.getScreenCTM();
+    if (!slot || !ctm || !document.body.animate) { setTimeout(reveal, DEAL_FLY_MS); return; }
+    const deck = new DOMPoint(400, 400).matrixTransform(ctm);
+    const target = slot.getBoundingClientRect();
+    const flyer = document.createElement('div');
+    flyer.className = 'flying-card';
+    flyer.style.width = target.width + 'px';
+    flyer.style.height = target.height + 'px';
+    flyer.style.left = target.left + 'px';
+    flyer.style.top = target.top + 'px';
+    document.body.appendChild(flyer);
+    const sx = deck.x - (target.left + target.width / 2);
+    const sy = deck.y - (target.top + target.height / 2);
+    const s = Math.max(0.3, (80 * ctm.a) / target.width);
+    flyer.animate([
+        { transform: `translate(${sx}px, ${sy}px) scale(${s}) rotate(-10deg)` },
+        { transform: 'translate(0, 0) scale(1) rotate(0deg)' }
+    ], { duration: DEAL_FLY_MS, easing: 'cubic-bezier(0.2, 0.7, 0.3, 1)' }).onfinish = () => {
+        flyer.remove();
+        reveal();
+    };
 }
 
 // ============ RESHUFFLE ============
@@ -3347,8 +3446,8 @@ function renderBoard() {
         }
     });
 
-    // Deck counter in center of board (empty until a reshuffle has played out)
-    const deckCount = reshuffleShowing ? 0 : (gameState.deck ? gameState.deck.length : 0);
+    // Deck counter in center of board (empty until a reshuffle has played out; fuller while dealing)
+    const deckCount = reshuffleShowing ? 0 : (gameState.deck ? gameState.deck.length : 0) + (dealing ? dealing.remaining : 0);
 
     // Draw deck background rectangle
     const deckRect = createSVGElement('rect', {
@@ -3650,8 +3749,8 @@ function renderBoardWithHiddenMarbles(hiddenMarbles) {
         }
     });
 
-    // Deck counter in center (empty until a reshuffle has played out)
-    const deckCount = reshuffleShowing ? 0 : (gameState.deck ? gameState.deck.length : 0);
+    // Deck counter in center (empty until a reshuffle has played out; fuller while dealing)
+    const deckCount = reshuffleShowing ? 0 : (gameState.deck ? gameState.deck.length : 0) + (dealing ? dealing.remaining : 0);
 
     const deckRect = createSVGElement('rect', {
         x: centerX - 40,
@@ -3718,7 +3817,8 @@ function renderHand() {
     hand.forEach((card, index) => {
         const cardEl = document.createElement('div');
         cardEl.className = 'card' + (selectedCard === index ? ' selected' : '') + (String(card.value).length > 2 ? ' card-long' : '') +
-            (dealState && dealState.index === index ? ' card-incoming' : '');
+            (dealState && dealState.index === index ? ' card-incoming' : '') +
+            (dealing && index >= dealing.myShown ? ' card-incoming' : '');
         cardEl.dataset.index = index;
         
         const isRed = card.suit === 'hearts' || card.suit === 'diamonds' || card.suit === 'red';
@@ -4415,6 +4515,8 @@ function updateStatusLine() {
     let now;
     if (currentAnimation && currentAnimation.reshuffle) {
         now = '<strong>The deck ran out.</strong> Shuffling the played cards…';
+    } else if (dealing) {
+        now = 'Dealing the cards…';
     } else if (current === myPosition) {
         now = noMovesThisTurn
             ? '<strong>No moves possible.</strong> Tap a card, then "Throw away".'

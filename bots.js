@@ -13,6 +13,7 @@ const TURN_DELAY_MS = 2800 * PACE;         // wait after the last move before pl
 const TURN_JITTER_MS = 600 * PACE;         // plus a little randomness, so it feels less mechanical
 const SPLIT_SECOND_HALF_MS = 1700 * PACE;  // between the two halves of a 7 or 9
 const RESHUFFLE_PAUSE_MS = 2600 * PACE;    // the phones' reshuffle animation (cards fly in, deck shuffles)
+const DEAL_PAUSE_MS = 3600 * PACE;         // the phones' opening deal, one card at a time
 const WATCHDOG_MS = 5000;              // how often to check that no bot turn got forgotten
 const ABANDONED_TABLE_MS = 30 * 60 * 1000; // close a table with bots once no person has been there this long
 
@@ -55,7 +56,9 @@ module.exports = function createBots(api) {
         if (!isBot(gs, pos) || !hasConnectedPerson(gs)) return;
         // The deck was just reshuffled: wait for the animation too, so play pauses for everyone
         const reshuffling = gs.reshuffle && Date.now() - gs.reshuffle.at < 2000 ? RESHUFFLE_PAUSE_MS : 0;
-        schedule(gs, TURN_DELAY_MS + reshuffling + Math.random() * TURN_JITTER_MS, () => takeTurn(gs, pos));
+        // ...and at the start of a game, for the deal
+        const dealingNow = gs.dealtAt && gs.movesLog.length === 0 && Date.now() - gs.dealtAt < 2000 ? DEAL_PAUSE_MS : 0;
+        schedule(gs, TURN_DELAY_MS + reshuffling + dealingNow + Math.random() * TURN_JITTER_MS, () => takeTurn(gs, pos));
     }
 
     function schedule(gs, ms, step) {
