@@ -1,19 +1,24 @@
 // ============ SOUND EFFECTS ============
 // All sounds are made on the fly with the Web Audio API: no files to download.
 // Phones only allow audio after a tap, so the engine wakes up (again, if needed) on every touch.
-// iPhones also pause it when the phone locks or you switch apps; the next tap wakes it back up.
+// iPhones also pause it when the phone locks or you switch apps. Worse, after switching apps the
+// engine can claim to be running while making no sound at all, so after every trip away from the
+// page the next tap throws the old engine away and starts a fresh one.
 (function () {
     const MUTE_KEY = 'marblesSoundMuted';
     let ctx = null;
     let master = null;
     let muted = localStorage.getItem(MUTE_KEY) === '1';
     let lastStep = 0;
+    let made = 0;              // engines started (shown in the debug panel)
+    let leftPage = false;      // the page was hidden (other app, locked phone) since the last tap
 
     function ensureContext() {
         if (!ctx) {
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
             if (!AudioCtx) return null;
             ctx = new AudioCtx();
+            made++;
             master = ctx.createGain();
             master.gain.value = 0.5;
             master.connect(ctx.destination);
@@ -34,7 +39,34 @@
     }
     setCallAudio(false);
 
+    // Back from another app: a fresh engine (and audio session) on the next tap
+    function startFresh() {
+        const old = ctx;
+        ctx = null;
+        master = null;
+        if (old) old.close().catch(() => {});
+        if (!inCall) {
+            // Nudge iPhones into switching their audio back on for this page
+            try {
+                if (navigator.audioSession) {
+                    navigator.audioSession.type = 'auto';
+                    navigator.audioSession.type = 'playback';
+                }
+            } catch (err) { /* older phones: nothing to do */ }
+        }
+    }
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') leftPage = true;
+        else if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); // sometimes works without a tap
+    });
+    window.addEventListener('pageshow', (e) => { if (e.persisted) leftPage = true; }); // restored from the back/forward cache
+
     function wakeAudio() {
+        if (leftPage) {
+            leftPage = false;
+            startFresh();
+        }
         const wasRunning = ctx && ctx.state === 'running';
         const c = ensureContext();
         if (!c || wasRunning) return;
@@ -185,5 +217,8 @@
         localStorage.setItem(MUTE_KEY, muted ? '1' : '0');
     }
 
-    window.Sound = { play, setMuted, isMuted: () => muted, setCallAudio, isInCall: () => inCall };
+    window.Sound = {
+        play, setMuted, isMuted: () => muted, setCallAudio, isInCall: () => inCall,
+        status: () => ({ state: ctx ? ctx.state : 'none', engines: made, leftPage })
+    };
 })();

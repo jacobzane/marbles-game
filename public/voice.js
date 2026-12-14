@@ -272,10 +272,24 @@
         meter(pos, stream);
     }
 
+    let leftPage = false;
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') leftPage = true; });
+
     function resumeAllAudio() {
         if (state.audioCtx && state.audioCtx.state !== 'running') state.audioCtx.resume().catch(() => {});
+        const cameBack = leftPage;
+        leftPage = false;
         Object.values(state.peers).forEach(p => {
-            if (p.audioEl && p.audioEl.paused && p.audioEl.srcObject) p.audioEl.play().catch(() => {});
+            if (!p.audioEl || !p.audioEl.srcObject) return;
+            if (cameBack) {
+                // iPhones can leave the sound dead after switching apps: hook it up again
+                const stream = p.audioEl.srcObject;
+                p.audioEl.srcObject = null;
+                p.audioEl.srcObject = stream;
+                p.audioEl.play().catch(() => {});
+            } else if (p.audioEl.paused) {
+                p.audioEl.play().catch(() => {});
+            }
         });
     }
     ['pointerdown', 'touchend', 'click', 'keydown'].forEach(type =>

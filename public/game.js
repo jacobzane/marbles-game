@@ -1308,6 +1308,7 @@ function renderDebugPanel() {
             awaiting: splitMoveState.awaitingDestination ? 'dest' : (splitMoveState.awaitingSecondMarble ? '2nd marble' : 'none'),
             cardType: splitMoveState.cardType
         }) : 'null'}</div>
+        <div>Sound: ${window.Sound && window.Sound.status ? escapeHtml(JSON.stringify(window.Sound.status())) : 'not loaded'}</div>
     `;
 }
 
