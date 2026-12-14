@@ -166,8 +166,12 @@
         shuffle: () => {
             for (let i = 0; i < 7; i++) noise({ start: i * 0.032, duration: 0.03, volume: 0.1, freq: 3500 + Math.random() * 1500, q: 1.5 });
         },
-        // A card thrown away
-        discard: () => noise({ duration: 0.25, volume: 0.18, freq: 3000, freqEnd: 600, q: 0.7 }),
+        // A card thrown away: a soft swish and a sad little "wah-wahh"
+        discard: () => {
+            noise({ duration: 0.18, volume: 0.1, freq: 2500, freqEnd: 700, q: 0.7 });
+            tone({ freq: 415, freqEnd: 392, type: 'triangle', start: 0.12, duration: 0.22, volume: 0.17 });
+            tone({ freq: 370, freqEnd: 262, type: 'triangle', start: 0.36, duration: 0.5, volume: 0.17 });
+        },
         // It's your turn
         yourTurn: () => {
             tone({ freq: 1047, type: 'sine', duration: 0.35, volume: 0.25 });

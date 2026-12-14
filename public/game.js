@@ -558,7 +558,8 @@ socket.on('gameStateUpdate', (state) => {
     if (playedCard && changes.length === 0) showPlayedCard(playedCard.seat, playedCard.label, playedCard.fromRect);
 
     if (latestMove && latestMove.action === 'discarded' && latestSeat) {
-        playDiscardAnimation(latestSeat);
+        // Thrown away: it tumbles face up to the same spot a played card goes
+        showPlayedCard(latestSeat, latestMove.card, latestSeat === myPosition ? oldHandRects[playedIndex] : null, true);
     }
 
     // Your replacement card comes from the deck after a moment
@@ -2416,121 +2417,6 @@ function animateDirectLine(marble, startPos, endPos, callback) {
     requestAnimationFrame(animate);
 }
 
-// Play discard animation - spinning, dissolving card from player's side toward their name
-function playDiscardAnimation(discardingPlayer) {
-    const svg = document.getElementById('gameBoard');
-    if (!svg || !gameState) return;
-
-    const seatIndex = gameState.playerOrder.indexOf(discardingPlayer);
-    const mySeatIndex = gameState.playerOrder.indexOf(myPosition);
-    const relativeSeatDiff = (seatIndex - mySeatIndex + 4) % 4;
-
-    // Card dimensions
-    const cardW = 50, cardH = 70;
-
-    // Determine start (screen edge) and end (player name label on board)
-    let startX, startY, endX, endY;
-    if (relativeSeatDiff === 0) {
-        // Bottom (me) - from below screen edge toward name
-        startX = 400; startY = 870;
-        endX = 400; endY = 790;
-    } else if (relativeSeatDiff === 2) {
-        // Top (across) - from above screen edge toward name
-        startX = 400; startY = -70;
-        endX = 400; endY = 10;
-    } else if (relativeSeatDiff === 1) {
-        // Left - from left screen edge toward name
-        startX = -70; startY = 400;
-        endX = 10; endY = 400;
-    } else {
-        // Right - from right screen edge toward name
-        startX = 870; startY = 400;
-        endX = 790; endY = 400;
-    }
-
-    sfx('discard');
-
-    // Allow card to start outside the SVG viewBox
-    svg.style.overflow = 'visible';
-
-    // Create card group
-    const cardGroup = createSVGElement('g', {});
-
-    // Card back (red rectangle)
-    const cardBack = createSVGElement('rect', {
-        x: -cardW / 2, y: -cardH / 2,
-        width: cardW, height: cardH,
-        rx: 5,
-        fill: '#c0392b',
-        stroke: '#922b21',
-        'stroke-width': 2
-    });
-    cardGroup.appendChild(cardBack);
-
-    // Inner pattern
-    const inner1 = createSVGElement('rect', {
-        x: -cardW / 2 + 6, y: -cardH / 2 + 6,
-        width: cardW - 12, height: cardH - 12,
-        rx: 3,
-        fill: 'none',
-        stroke: '#ecf0f1',
-        'stroke-width': 1.5
-    });
-    cardGroup.appendChild(inner1);
-
-    const inner2 = createSVGElement('rect', {
-        x: -cardW / 2 + 12, y: -cardH / 2 + 12,
-        width: cardW - 24, height: cardH - 24,
-        rx: 2,
-        fill: 'none',
-        stroke: '#ecf0f1',
-        'stroke-width': 1.5
-    });
-    cardGroup.appendChild(inner2);
-
-    // Set initial position
-    cardGroup.setAttribute('transform', `translate(${startX}, ${startY})`);
-    animLayer.appendChild(cardGroup);
-
-    // Animate
-    const duration = 1200;
-    const totalSpins = 2.5;
-    const startTime = performance.now();
-
-    function animate(currentTime) {
-        const elapsed = currentTime - startTime;
-        const progress = Math.min(elapsed / duration, 1);
-
-        // Ease out for movement
-        const eased = 1 - Math.pow(1 - progress, 2);
-
-        const x = startX + (endX - startX) * eased;
-        const y = startY + (endY - startY) * eased;
-
-        // Continuous spin
-        const rotation = progress * 360 * totalSpins;
-
-        // Fade: start fading at 30% through, fully gone by end
-        const opacity = progress < 0.3 ? 1 : Math.max(0, 1 - (progress - 0.3) / 0.7);
-
-        cardGroup.setAttribute('transform', `translate(${x}, ${y}) rotate(${rotation})`);
-        cardGroup.setAttribute('opacity', opacity);
-
-        // Scale down slightly as it dissolves
-        const scale = 1 - progress * 0.3;
-        cardGroup.setAttribute('transform', `translate(${x}, ${y}) rotate(${rotation}) scale(${scale})`);
-
-        if (progress < 1) {
-            requestAnimationFrame(animate);
-        } else {
-            cardGroup.remove();
-            svg.style.overflow = '';
-        }
-    }
-
-    requestAnimationFrame(animate);
-}
-
 // Capture current marble positions for change detection
 function captureMarblePositions() {
     if (!gameState || !gameState.players) return null;
@@ -2970,8 +2856,9 @@ function screenToBoard(x, y) {
     return new DOMPoint(x, y).matrixTransform(ctm.inverse());
 }
 
-// The card someone just played flies from their hand to beside the deck, on their side, for everyone to see
-function showPlayedCard(seat, label, fromRect) {
+// The card someone just played flies from their hand to beside the deck, on their side, for everyone to see.
+// A thrown-away card goes to the same spot, but tumbles on the way and lands crooked, with a sad sound.
+function showPlayedCard(seat, label, fromRect, discarded = false) {
     if (!gameState || !label) return;
     const isJoker = /joker/i.test(label);
     const isRed = /[♥♦]/.test(label);
@@ -2986,7 +2873,7 @@ function showPlayedCard(seat, label, fromRect) {
 
     const W = 70, H = 98;
     animLayer.querySelectorAll(`.played-card[data-seat="${seat}"]`).forEach(el => el.remove()); // one card per player at a time
-    const g = createSVGElement('g', { class: 'played-card', 'data-seat': seat });
+    const g = createSVGElement('g', { class: 'played-card' + (discarded ? ' discarded-card' : ''), 'data-seat': seat });
     g.appendChild(createSVGElement('rect', {
         x: -W / 2, y: -H / 2, width: W, height: H, rx: 8,
         fill: '#ffffff', stroke: getPlayerColor(seat), 'stroke-width': 5
@@ -3005,20 +2892,22 @@ function showPlayedCard(seat, label, fromRect) {
     }
     animLayer.appendChild(g);
     gameBoard.style.overflow = 'visible';
-    sfx('play');
+    sfx(discarded ? 'discard' : 'play');
 
     // It rests beside the deck, on the side of whoever played it
     const rest = playedCardRestPoint(seat);
-    const flyMs = 450, holdMs = 1800, fadeMs = 400;
+    const flyMs = discarded ? 800 : 450, holdMs = 1800, fadeMs = 400;
+    const spin = discarded ? 540 : 0;   // a turn and a half while it flies
+    const tilt = discarded ? 14 : 0;    // and it lands crooked
     const t0 = performance.now();
     function frame(now) {
         const t = now - t0;
-        let x = rest.x, y = rest.y, rot = 0, scale = 1, opacity = 1;
+        let x = rest.x, y = rest.y, rot = tilt, scale = 1, opacity = 1;
         if (t < flyMs) {
             const p = 1 - Math.pow(1 - t / flyMs, 3);
             x = start.x + (rest.x - start.x) * p;
             y = start.y + (rest.y - start.y) * p;
-            rot = start.rot * (1 - p);
+            rot = start.rot * (1 - p) + spin * (1 - p) + tilt * p;
             scale = 0.7 + 0.3 * p;
         } else if (t > flyMs + holdMs) {
             const p = Math.min((t - flyMs - holdMs) / fadeMs, 1);
