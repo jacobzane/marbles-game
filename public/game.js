@@ -2249,14 +2249,60 @@ function getTrackPath(startPos, endPos, direction = 'forward') {
     return path;
 }
 
+// ============ SHINY MARBLES ============
+// Each marble is filled with a gradient: a bright highlight up and to the left, the player's
+// color in the middle, and a darker edge, so it looks like a glass marble catching the light.
+
+function mixColor(hex, withHex, amount) {
+    const a = parseInt(hex.slice(1), 16), b = parseInt(withHex.slice(1), 16);
+    const ch = (v, shift) => (v >> shift) & 255;
+    const mix = shift => Math.round(ch(a, shift) + (ch(b, shift) - ch(a, shift)) * amount);
+    return '#' + ((1 << 24) | (mix(16) << 16) | (mix(8) << 8) | mix(0)).toString(16).slice(1);
+}
+
+// The gradient for one color, added to the board the first time it's needed
+function marbleFill(color) {
+    if (!/^#[0-9a-f]{6}$/i.test(color)) return color;
+    const id = `marbleShine-${color.slice(1).toLowerCase()}`;
+    const svg = document.getElementById('gameBoard');
+    if (svg && !svg.querySelector(`#${id}`)) {
+        let defs = svg.querySelector('defs.marble-defs');
+        if (!defs) {
+            defs = createSVGElement('defs', { class: 'marble-defs' });
+            svg.insertBefore(defs, svg.firstChild);
+        }
+        const grad = createSVGElement('radialGradient', { id, cx: '0.36', cy: '0.3', r: '0.72', fx: '0.32', fy: '0.26' });
+        [
+            [0, mixColor(color, '#ffffff', 0.8)],
+            [0.22, mixColor(color, '#ffffff', 0.25)],
+            [0.55, color],
+            [1, mixColor(color, '#000000', 0.3)]
+        ].forEach(([offset, stop]) => grad.appendChild(createSVGElement('stop', { offset, 'stop-color': stop })));
+        defs.appendChild(grad);
+    }
+    return `url(#${id})`;
+}
+
+// After the board is drawn: give every marble its shine and a darker rim of its own color
+function shineMarbles(svg) {
+    // Every seat's gradient, even with none of its marbles drawn: a marble mid-move may need it
+    ['Seat1', 'Seat2', 'Seat3', 'Seat4'].forEach(seat => marbleFill(getPlayerColor(seat)));
+    svg.querySelectorAll('circle.marble').forEach(marble => {
+        const color = marble.getAttribute('fill');
+        if (!color || !color.startsWith('#')) return;
+        marble.setAttribute('fill', marbleFill(color));
+        marble.setAttribute('stroke', mixColor(color, '#000000', 0.55));
+    });
+}
+
 // Create an animated marble element for smooth transitions
 function createAnimatedMarble(color, startX, startY) {
     const marble = createSVGElement('circle', {
         cx: startX,
         cy: startY,
         r: 12,
-        fill: color,
-        stroke: '#000',
+        fill: marbleFill(color),
+        stroke: /^#[0-9a-f]{6}$/i.test(color) ? mixColor(color, '#000000', 0.55) : '#000',
         'stroke-width': 2,
         class: 'animated-marble'
     });
@@ -3316,6 +3362,7 @@ function renderBoard() {
     svg.appendChild(deckCountText);
 
     drawActionableRings();
+    shineMarbles(svg);
     drawMoveCounts();
     if (window.voiceChat) window.voiceChat.decorateBoard();
     svg.appendChild(animLayer);
@@ -3611,6 +3658,7 @@ function renderBoardWithHiddenMarbles(hiddenMarbles) {
     });
     deckCountText.textContent = `${deckCount} cards`;
     svg.appendChild(deckCountText);
+    shineMarbles(svg);
     drawMoveCounts();
     if (window.voiceChat) window.voiceChat.decorateBoard();
     svg.appendChild(animLayer);
