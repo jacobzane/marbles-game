@@ -2058,17 +2058,6 @@ body.debug-on .debug-panel {
     font-size: 0.75rem;
 }
 
-/* Small reminder on special cards */
-.card-hint {
-    margin-top: 2px;
-    font-size: 0.6rem;
-    font-weight: bold;
-    color: #667;
-    text-transform: uppercase;
-    letter-spacing: 0.02em;
-    white-space: nowrap;
-}
-
 /* Cards look resting when it isn't your turn */
 .hand.not-my-turn .card {
     filter: saturate(0.6) brightness(0.85);

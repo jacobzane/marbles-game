@@ -3832,11 +3832,9 @@ function renderHand() {
         cardEl.dataset.index = index;
         
         const isRed = card.suit === 'hearts' || card.suit === 'diamonds' || card.suit === 'red';
-        const hint = getCardHint(card);
         cardEl.innerHTML = `
             <div class="card-value ${isRed ? 'red' : 'black'}">${card.value}</div>
             <div class="card-suit ${isRed ? 'red' : 'black'}">${getSuitSymbol(card.suit)}</div>
-            ${hint ? `<div class="card-hint">${hint}</div>` : ''}
         `;
         
         cardEl.addEventListener('click', () => onCardClick(index));
@@ -4428,18 +4426,6 @@ function seatLabelText(pos, finished) {
     if (myPosition && pos !== myPosition && getTeammate(myPosition) === pos) text += ' · partner';
     if (gameState.players[pos] && gameState.players[pos].disconnected) text += ' · away';
     return text;
-}
-
-// Short reminder printed on cards that do something special
-function getCardHint(card) {
-    const value = getCardValue(card);
-    if (value === 'face') return 'Out or 10';
-    if (value === 1) return 'Out or 1';
-    if (value === 'joker') return 'Jump';
-    if (value === 7) return 'Split';
-    if (value === 8) return 'Back';
-    if (value === 9) return 'Split ±';
-    return '';
 }
 
 function describeMove(entry) {
