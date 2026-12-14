@@ -1,23 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1a1a2e"/>
-      <stop offset="1" stop-color="#16213e"/>
-    </linearGradient>
-    <radialGradient id="shine" cx="0.35" cy="0.3" r="0.65">
-      <stop offset="0" stop-color="#fff" stop-opacity="0.55"/>
-      <stop offset="0.4" stop-color="#fff" stop-opacity="0"/>
-    </radialGradient>
+    <radialGradient id="felt" cx="0.5" cy="0.45" r="0.75"><stop offset="0" stop-color="#2f7a3f"/><stop offset="1" stop-color="#123d20"/></radialGradient>
+    <radialGradient id="shine" cx="0.36" cy="0.3" r="0.7"><stop offset="0" stop-color="#fff" stop-opacity="0.75"/><stop offset="0.28" stop-color="#fff" stop-opacity="0.12"/><stop offset="0.6" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.25"/></radialGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#000" flood-opacity="0.45"/></filter>
   </defs>
-  <rect width="512" height="512" fill="url(#bg)"/>
-  <g stroke="#000" stroke-opacity="0.35" stroke-width="6">
-    <circle cx="256" cy="148" r="78" fill="#9C27B0"/>
-    <circle cx="148" cy="256" r="78" fill="#F44336"/>
-    <circle cx="364" cy="256" r="78" fill="#FF9800"/>
-    <circle cx="256" cy="364" r="78" fill="#2196F3"/>
+  <rect width="512" height="512" fill="url(#felt)"/>
+  <g fill="#e8ece9" stroke="#0b2a15" stroke-opacity="0.35" stroke-width="3"><circle cx="96.0" cy="96.0" r="16"/><circle cx="96.0" cy="416.0" r="16"/><circle cx="416.0" cy="96.0" r="16"/><circle cx="149.3" cy="96.0" r="16"/><circle cx="149.3" cy="416.0" r="16"/><circle cx="96.0" cy="149.3" r="16"/><circle cx="416.0" cy="149.3" r="16"/><circle cx="202.7" cy="96.0" r="16"/><circle cx="202.7" cy="416.0" r="16"/><circle cx="96.0" cy="202.7" r="16"/><circle cx="416.0" cy="202.7" r="16"/><circle cx="256.0" cy="96.0" r="16"/><circle cx="256.0" cy="416.0" r="16"/><circle cx="96.0" cy="256.0" r="16"/><circle cx="416.0" cy="256.0" r="16"/><circle cx="309.3" cy="96.0" r="16"/><circle cx="309.3" cy="416.0" r="16"/><circle cx="96.0" cy="309.3" r="16"/><circle cx="416.0" cy="309.3" r="16"/><circle cx="362.7" cy="96.0" r="16"/><circle cx="362.7" cy="416.0" r="16"/><circle cx="96.0" cy="362.7" r="16"/><circle cx="416.0" cy="362.7" r="16"/><circle cx="416.0" cy="416.0" r="16"/></g>
+  <g filter="url(#shadow)">
+    <circle cx="256" cy="182" r="54" fill="#9C27B0" stroke="#5e1470" stroke-width="5"/><circle cx="256" cy="182" r="54" fill="url(#shine)"/>
+    <circle cx="182" cy="256" r="54" fill="#F44336" stroke="#9a1d14" stroke-width="5"/><circle cx="182" cy="256" r="54" fill="url(#shine)"/>
+    <circle cx="330" cy="256" r="54" fill="#FF9800" stroke="#a35f00" stroke-width="5"/><circle cx="330" cy="256" r="54" fill="url(#shine)"/>
+    <circle cx="256" cy="330" r="54" fill="#2196F3" stroke="#0d5aa0" stroke-width="5"/><circle cx="256" cy="330" r="54" fill="url(#shine)"/>
   </g>
-  <circle cx="256" cy="148" r="78" fill="url(#shine)"/>
-  <circle cx="148" cy="256" r="78" fill="url(#shine)"/>
-  <circle cx="364" cy="256" r="78" fill="url(#shine)"/>
-  <circle cx="256" cy="364" r="78" fill="url(#shine)"/>
 </svg>
