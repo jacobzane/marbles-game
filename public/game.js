@@ -129,6 +129,7 @@ socket.on('connect', () => {
 // Animation state
 let isAnimating = false;
 let animationQueue = []; // Moves waiting their turn to be shown, oldest first
+let reshuffleShowing = false; // a reshuffle is waiting or playing: the deck is drawn empty until it has
 let currentAnimation = null; // The move being shown right now
 let animationHidden = []; // Marbles drawn by the animation layer instead of the board
 let pendingTurnGlow = false; // The turn changed while a move was still being shown
@@ -463,6 +464,8 @@ socket.on('gameStateUpdate', (state) => {
     // Capture the latest move timestamp to detect new entries (length-based check breaks when log is capped at 20)
     const oldLatestTimestamp = gameState && gameState.movesLog && gameState.movesLog.length > 0 ? gameState.movesLog[0].timestamp : 0;
     const oldPendingSplit = gameState ? gameState.pendingSplitMove : null;
+    const hadGame = !!(gameState && gameState.gameStarted);
+    const oldReshuffleId = gameState && gameState.reshuffle ? gameState.reshuffle.id : null;
     const oldHand = gameState && myPosition && gameState.players[myPosition] ? gameState.players[myPosition].hand.slice() : null;
     const oldHandRects = Array.from(playerHand.children).map(el => el.getBoundingClientRect());
 
@@ -546,6 +549,10 @@ socket.on('gameStateUpdate', (state) => {
     if (changes.length > 0) {
         // Moving marbles are drawn by the animation layer until they land
         queueAnimation(changes, isJokerPlay, playedCard);
+    }
+    // Someone needed a card and the deck was empty: the played cards were shuffled into a new deck
+    if (hadGame && gameState.reshuffle && gameState.reshuffle.id !== oldReshuffleId) {
+        queueReshuffle(gameState.reshuffle, changes.length === 0);
     }
     renderGame();
     if (playedCard && changes.length === 0) showPlayedCard(playedCard.seat, playedCard.label, playedCard.fromRect);
@@ -2584,6 +2591,7 @@ let animationRun = 0; // bumped on reset, so leftover callbacks from before it d
 
 function resetAnimations() {
     animationRun++;
+    reshuffleShowing = false;
     moveCountMarble = null;
     animationQueue = [];
     currentAnimation = null;
@@ -2656,13 +2664,156 @@ function runNextAnimation() {
     };
     // Never let a stuck animation freeze the game
     animationSafetyTimer = setTimeout(finish, 10000);
-    if (entry.card) {
+    if (entry.reshuffle) {
+        leadTimer = setTimeout(() => { if (!finished && run === animationRun) playReshuffle(entry.reshuffle, finish); }, entry.delayMs || 0);
+    } else if (entry.card) {
         // First everyone sees the card, then the marble moves
         showPlayedCard(entry.card.seat, entry.card.label, entry.card.fromRect);
         leadTimer = setTimeout(() => { if (!finished && run === animationRun) playMoveEntry(entry, finish); }, CARD_LEAD_MS);
     } else {
         playMoveEntry(entry, finish);
     }
+}
+
+// ============ RESHUFFLE ============
+// When someone needs a card and the deck is empty, every player's played cards stream into the
+// middle, the deck shuffles, and play waits for it (it's a step in the animation queue, which
+// blocks taps; computer players wait too, see bots.js). About 2.4 seconds.
+
+const RESHUFFLE_STREAM_MS = 1050;
+const RESHUFFLE_SHUFFLE_MS = 1050;
+const RESHUFFLE_SETTLE_MS = 250;
+
+function queueReshuffle(info, afterACard) {
+    reshuffleShowing = true;
+    // With no marble move ahead of it (a thrown-away card), give that card a moment first
+    animationQueue.push({ changes: [], ghosts: {}, reshuffle: info, delayMs: afterACard ? 700 : 0 });
+    if (!isAnimating) runNextAnimation();
+}
+
+// An empty deck: just a dashed outline where it sits
+function showDeckAsEmpty(deckRect, ...patterns) {
+    deckRect.setAttribute('fill', 'rgba(0,0,0,0.15)');
+    deckRect.setAttribute('stroke', 'rgba(255,255,255,0.45)');
+    deckRect.setAttribute('stroke-dasharray', '8 6');
+    patterns.forEach(p => p && p.setAttribute('opacity', '0'));
+}
+
+function cardBack(w = 56, h = 76) {
+    const g = createSVGElement('g', {});
+    g.appendChild(createSVGElement('rect', { x: -w / 2, y: -h / 2, width: w, height: h, rx: 6, fill: '#c0392b', stroke: '#7b241c', 'stroke-width': 2 }));
+    g.appendChild(createSVGElement('rect', { x: -w / 2 + 7, y: -h / 2 + 7, width: w - 14, height: h - 14, rx: 4, fill: 'none', stroke: '#ecf0f1', 'stroke-width': 1.5 }));
+    return g;
+}
+
+// Where a player's cards come from: their side of the board, just inside the edge
+function reshuffleSource(seat) {
+    const diff = (gameState.playerOrder.indexOf(seat) - gameState.playerOrder.indexOf(myPosition) + 4) % 4;
+    if (diff === 0) return { x: 400, y: 740 };
+    if (diff === 2) return { x: 400, y: 60 };
+    if (diff === 1) return { x: 60, y: 400 };
+    return { x: 740, y: 400 };
+}
+
+function playReshuffle(info, done) {
+    // A hidden or locked phone skips straight to the result
+    if (document.hidden || !gameState) {
+        reshuffleShowing = false;
+        done();
+        return;
+    }
+    reshuffleShowing = true;
+    renderBoard(); // the deck drawn empty and its count hidden, under the animation
+    updateStatusLine();
+    const run = animationRun;
+    const C = { x: 400, y: 400 };
+    const ease = t => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+    const layer = createSVGElement('g', { class: 'reshuffle', 'pointer-events': 'none' });
+    animLayer.appendChild(layer);
+    animLayer.querySelectorAll('.played-card').forEach(el => el.remove()); // they're part of the reshuffle now
+
+    // "Shuffling…" where the card count goes
+    const caption = createSVGElement('text', {
+        x: C.x, y: C.y + 70, 'text-anchor': 'middle', 'font-size': 18, 'font-weight': 'bold',
+        fill: '#FFD700', stroke: '#000', 'stroke-width': 1
+    });
+    caption.textContent = 'Shuffling…';
+
+    // The pile in the middle: two halves that split apart and riffle back together
+    const pile = createSVGElement('g', { opacity: 0 });
+    const halves = [cardBack(80, 100), cardBack(80, 100)];
+    halves.forEach(h => pile.appendChild(h));
+    layer.appendChild(pile);
+    layer.appendChild(caption);
+
+    // Cards flying in from each player (a few per player, more if they played more)
+    const flyers = [];
+    const seats = gameState.playerOrder.filter(seat => (info.fromSeats || {})[seat] > 0);
+    seats.forEach(seat => {
+        const n = Math.max(2, Math.min(6, Math.round(info.fromSeats[seat] / 5)));
+        const from = reshuffleSource(seat);
+        for (let i = 0; i < n; i++) {
+            const el = cardBack();
+            el.setAttribute('opacity', 0);
+            layer.insertBefore(el, pile);
+            const start = (i / n) * (RESHUFFLE_STREAM_MS - 450);
+            flyers.push({ el, from, start, spin: (Math.random() - 0.5) * 160, landed: false });
+        }
+    });
+    if (flyers.length === 0) flyers.push({ el: cardBack(), from: { x: 400, y: 740 }, start: 0, spin: 0, landed: false });
+    sfx('draw');
+
+    const t0 = performance.now();
+    let shuffleSounds = 0;
+    function frame(now) {
+        if (run !== animationRun) { layer.remove(); return; }
+        const t = now - t0;
+
+        // 1. Stream in
+        flyers.forEach(f => {
+            const p = Math.max(0, Math.min(1, (t - f.start) / 450));
+            if (p <= 0) return;
+            if (p >= 1) {
+                if (!f.landed) { f.landed = true; f.el.remove(); pile.setAttribute('opacity', 1); }
+                return;
+            }
+            const e = ease(p);
+            const x = f.from.x + (C.x - f.from.x) * e;
+            const y = f.from.y + (C.y - f.from.y) * e;
+            f.el.setAttribute('opacity', Math.min(1, p * 4));
+            f.el.setAttribute('transform', `translate(${x} ${y}) rotate(${f.spin * (1 - e)}) scale(${0.8 + 0.2 * e})`);
+        });
+
+        // 2. Shuffle: split apart and riffle together, twice
+        const s = t - RESHUFFLE_STREAM_MS;
+        let spread = 0, tilt = 0;
+        if (s >= 0 && s < RESHUFFLE_SHUFFLE_MS) {
+            const cycle = RESHUFFLE_SHUFFLE_MS / 2;
+            const c = (s % cycle) / cycle;          // 0..1 within one split-and-riffle
+            spread = Math.sin(c * Math.PI);         // out and back
+            tilt = spread * 8;
+            const cycleNo = Math.floor(s / cycle);
+            if (c > 0.5 && shuffleSounds <= cycleNo) { shuffleSounds = cycleNo + 1; sfx('shuffle'); }
+        }
+        halves[0].setAttribute('transform', `translate(${C.x - spread * 48} ${C.y - spread * 6}) rotate(${-tilt})`);
+        halves[1].setAttribute('transform', `translate(${C.x + spread * 48} ${C.y + spread * 6}) rotate(${tilt})`);
+
+        // 3. Settle with a little bounce
+        const u = t - RESHUFFLE_STREAM_MS - RESHUFFLE_SHUFFLE_MS;
+        if (u >= 0) {
+            const bounce = 1 + 0.08 * Math.sin(Math.min(1, u / RESHUFFLE_SETTLE_MS) * Math.PI);
+            pile.setAttribute('transform', `translate(${C.x} ${C.y}) scale(${bounce}) translate(${-C.x} ${-C.y})`);
+        }
+        if (u >= RESHUFFLE_SETTLE_MS) {
+            layer.remove();
+            reshuffleShowing = false;
+            done(); // ends the animation step, which redraws the board with the full deck and its new count
+            updateStatusLine();
+            return;
+        }
+        requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
 }
 
 // b was sitting where a landed
@@ -3306,8 +3457,8 @@ function renderBoard() {
         }
     });
 
-    // Deck counter in center of board
-    const deckCount = gameState.deck ? gameState.deck.length : 0;
+    // Deck counter in center of board (empty until a reshuffle has played out)
+    const deckCount = reshuffleShowing ? 0 : (gameState.deck ? gameState.deck.length : 0);
 
     // Draw deck background rectangle
     const deckRect = createSVGElement('rect', {
@@ -3360,6 +3511,8 @@ function renderBoard() {
     });
     deckCountText.textContent = `${deckCount} cards`;
     svg.appendChild(deckCountText);
+    if (deckCount === 0) showDeckAsEmpty(deckRect, pattern1, pattern2);
+    if (currentAnimation && currentAnimation.reshuffle) deckCountText.setAttribute('opacity', '0'); // "Shuffling…" is there
 
     drawActionableRings();
     shineMarbles(svg);
@@ -3607,8 +3760,8 @@ function renderBoardWithHiddenMarbles(hiddenMarbles) {
         }
     });
 
-    // Deck counter in center
-    const deckCount = gameState.deck ? gameState.deck.length : 0;
+    // Deck counter in center (empty until a reshuffle has played out)
+    const deckCount = reshuffleShowing ? 0 : (gameState.deck ? gameState.deck.length : 0);
 
     const deckRect = createSVGElement('rect', {
         x: centerX - 40,
@@ -3658,6 +3811,8 @@ function renderBoardWithHiddenMarbles(hiddenMarbles) {
     });
     deckCountText.textContent = `${deckCount} cards`;
     svg.appendChild(deckCountText);
+    if (deckCount === 0) showDeckAsEmpty(deckRect, pattern1, pattern2);
+    if (currentAnimation && currentAnimation.reshuffle) deckCountText.setAttribute('opacity', '0'); // "Shuffling…" is there
     shineMarbles(svg);
     drawMoveCounts();
     if (window.voiceChat) window.voiceChat.decorateBoard();
@@ -4382,7 +4537,9 @@ function updateStatusLine() {
     const visualIndex = turnGlowPlayerIndex !== null ? turnGlowPlayerIndex : gameState.currentPlayerIndex;
     const current = gameState.playerOrder[visualIndex];
     let now;
-    if (current === myPosition) {
+    if (currentAnimation && currentAnimation.reshuffle) {
+        now = '<strong>The deck ran out.</strong> Shuffling the played cards…';
+    } else if (current === myPosition) {
         now = noMovesThisTurn
             ? '<strong>No moves possible.</strong> Tap a card, then "Throw away".'
             : '<strong>Your turn!</strong> Tap a card.';

@@ -12,6 +12,7 @@ const PACE = Number(process.env.BOT_DELAY_SCALE) || 1; // tests can speed bots u
 const TURN_DELAY_MS = 2800 * PACE;         // wait after the last move before playing
 const TURN_JITTER_MS = 600 * PACE;         // plus a little randomness, so it feels less mechanical
 const SPLIT_SECOND_HALF_MS = 1700 * PACE;  // between the two halves of a 7 or 9
+const RESHUFFLE_PAUSE_MS = 2600 * PACE;    // the phones' reshuffle animation (cards fly in, deck shuffles)
 const WATCHDOG_MS = 5000;              // how often to check that no bot turn got forgotten
 const ABANDONED_TABLE_MS = 30 * 60 * 1000; // close a table with bots once no person has been there this long
 
@@ -52,7 +53,9 @@ module.exports = function createBots(api) {
         if (!gs.gameStarted || gs.gameOver || timers[gs.id]) return;
         const pos = gs.playerOrder[gs.currentPlayerIndex];
         if (!isBot(gs, pos) || !hasConnectedPerson(gs)) return;
-        schedule(gs, TURN_DELAY_MS + Math.random() * TURN_JITTER_MS, () => takeTurn(gs, pos));
+        // The deck was just reshuffled: wait for the animation too, so play pauses for everyone
+        const reshuffling = gs.reshuffle && Date.now() - gs.reshuffle.at < 2000 ? RESHUFFLE_PAUSE_MS : 0;
+        schedule(gs, TURN_DELAY_MS + reshuffling + Math.random() * TURN_JITTER_MS, () => takeTurn(gs, pos));
     }
 
     function schedule(gs, ms, step) {

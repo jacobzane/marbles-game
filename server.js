@@ -302,8 +302,10 @@ function dealCards(gameState, playerId, count) {
     if (gameState.deck.length === 0) {
       // Collect all cards from player discard piles
       const allDiscards = [];
+      const fromSeats = {}; // how many cards came from each player, for the reshuffle animation
       for (let player of gameState.playerOrder) {
         if (gameState.players[player] && gameState.players[player].discardPile) {
+          fromSeats[player] = gameState.players[player].discardPile.length;
           allDiscards.push(...gameState.players[player].discardPile);
           gameState.players[player].discardPile = [];
         }
@@ -318,6 +320,8 @@ function dealCards(gameState, playerId, count) {
       // Shuffle and create new deck
       if (allDiscards.length > 0) {
         gameState.deck = shuffleDeck(allDiscards);
+        // Phones see a new id and play the reshuffle animation (computer players wait for it, see bots.js)
+        gameState.reshuffle = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, at: Date.now(), fromSeats, size: allDiscards.length };
       }
     }
     if (gameState.deck.length > 0) {

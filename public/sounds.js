@@ -130,6 +130,10 @@
             tone({ freq: 784, type: 'sine', duration: 0.5, volume: 0.22 });
             tone({ freq: 1175, type: 'sine', start: 0.08, duration: 0.6, volume: 0.18 });
         },
+        // The deck being riffled back together: a quick burst of little card flicks
+        shuffle: () => {
+            for (let i = 0; i < 7; i++) noise({ start: i * 0.032, duration: 0.03, volume: 0.1, freq: 3500 + Math.random() * 1500, q: 1.5 });
+        },
         // A card thrown away
         discard: () => noise({ duration: 0.25, volume: 0.18, freq: 3000, freqEnd: 600, q: 0.7 }),
         // It's your turn
